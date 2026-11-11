@@ -70,7 +70,7 @@ champion_stats = {
 
 # Интерактивный Парсер
 input_fields = {
-    "Target X": "5000", "Target Y": "30000", "Target Z": "15000",
+    "Planet": "Ea", "Target X": "5000", "Target Y": "30000", "Target Z": "15000",
     "PopSize": "100", "Gens": "30", "Pitch": "55.0",
     "Yaw": "35.0", "Fuel": "30.0", "BurnRate": "5.0",
     "BodyMass": "15.0"
@@ -93,16 +93,12 @@ def project_3d(x, y, z, max_bound):
     y = 0.0 if math.isnan(y) or math.isinf(y) else y
     z = 0.0 if math.isnan(z) or math.isinf(z) else z
     
-    # ИСПРАВЛЕНО: Выравниваем горизонтальную плоскость (X, Z) и высоту (Y)
     nx = (x / norm) * 260 - 130
     nz = (z / norm) * 260 - 130
     ny = (y / norm) * 260 - 130 
     
-    # Вращаем горизонтальный круг (X-Z) вокруг вертикальной оси высоты Y
     x1 = nx * math.cos(cam_yaw) - nz * math.sin(cam_yaw)
     z1 = nx * math.sin(cam_yaw) + nz * math.cos(cam_yaw)
-    
-    # Наклоняем камеру (Pitch) относительно высоты
     y2 = ny * math.cos(cam_pitch) - z1 * math.sin(cam_pitch)
     
     screen_x = int(RADAR_WIDTH // 2 + x1 * cam_zoom)
@@ -110,143 +106,125 @@ def project_3d(x, y, z, max_bound):
     return screen_x, screen_y
 
 
-# --- ПОТОК 1: RADAR DISPATCHER (Слушает ROCKET_ID|id|X,Y,Z;...) ---
+# --- ПОТОК 1: RADAR DISPATCHER ---
 def radar_worker():
     global target_phys_x, target_phys_y, target_phys_z, trajectories_dict, incoming_generation, radar_active
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.connect(("localhost", 8800))
         s.sendall(b"I|AM|VISUALIZATION\n")
-        s.setblocking(False)
-        buffer = ""
+        rfile = s.makefile('r', encoding='utf-8')
         target_synced = False
         
         while system_running and radar_active:
-            try:
-                data = s.recv(65536).decode('utf-8')
-                if not data: break
-                buffer += data
-            except BlockingIOError:
-                time.sleep(0.01)
+            line = rfile.readline()
+            if not line: 
+                break
+            line = line.strip()
+            
+            if line == "FINISHWORKING":
+                radar_active = False
+                break
+            
+            if line.startswith("TARGET|") and not target_synced:
+                parts = line.split("|")
+                with data_lock:
+                    target_phys_x = float(parts[1])
+                    target_phys_y = float(parts[2])
+                    target_phys_z = float(parts[3]) if len(parts) > 3 else 0.0
+                s.sendall(b"READY\n")
+                target_synced = True
                 continue
-            except Exception: break
                 
-            while "\n" in buffer:
-                line, buffer = buffer.split("\n", 1)
-                line = line.strip()
-                if line == "FINISHWORKING":
-                    radar_active = False
-                    break
-                
-                # Парсинг 3D координат цели: TARGET|X|Y|Z
-                if line.startswith("TARGET|") and not target_synced:
-                    parts = line.split("|")
-                    with data_lock:
-                        target_phys_x = float(parts[1])
-                        target_phys_y = float(parts[2])
-                        target_phys_z = float(parts[3]) if len(parts) > 3 else 0.0
-                    s.setblocking(True)
-                    s.sendall(b"READY\n")
-                    s.setblocking(False)
-                    target_synced = True
+            if line.startswith("ROCKET_ID|"):
+                parts = line.split("|")
+                try:
+                    rocket_id = int(parts[1])
+                    csv_points = parts[2]
+                    phys_points = []
+                    for pt in csv_points.split(";"):
+                        if "," in pt:
+                            coords = pt.split(",")
+                            phys_points.append((float(coords[0]), float(coords[1]), float(coords[2]) if len(coords) > 2 else 0.0))
+                    
+                    if phys_points:
+                        with data_lock:
+                            incoming_generation[rocket_id] = (COLORS[(rocket_id - 1) % len(COLORS)], phys_points)
+                except (ValueError, IndexError):
                     continue
 
-                    
-                # ЗОЛОТОЙ СТАНДАРТ: Чтение трехмерного массива точек траекторий особей
-                if line.startswith("ROCKET_ID|"):
-                    parts = line.split("|")
-                    try:
-                        rocket_id = int(parts[1])
-                        csv_points = parts[2]
-                        phys_points = []
-                        for pt in csv_points.split(";"):
-                            if "," in pt:
-                                coords = pt.split(",")
-                                px = float(coords[0])
-                                py = float(coords[1])
-                                pz = float(coords[2]) if len(coords) > 2 else 0.0
-                                phys_points.append((px, py, pz))
-                        
-                        if phys_points:
-                            with data_lock:
-                                incoming_generation[rocket_id] = (COLORS[(rocket_id - 1) % len(COLORS)], phys_points)
-                    except (ValueError, IndexError):
-                        continue
+            if line == "END_OF_GENERATION":
+                with data_lock:
+                    trajectories_dict = incoming_generation.copy()
+                    incoming_generation.clear()
+                s.sendall(b"NEXT_GEN_READY\n")
 
-                # ИСПРАВЛЕНО: Синхронизация по сигналу конца поколения от Go
-                if line == "END_OF_GENERATION":
-                    with data_lock:
-                        trajectories_dict = incoming_generation.copy()
-                        incoming_generation.clear()
-                    s.setblocking(True)
-                    s.sendall(b"NEXT_GEN_READY\n")
-                    s.setblocking(False)
+    except Exception as e: 
+        console.print(f"[red][RADAR ERROR][/red] {e}")
+    finally: 
+        s.close()
 
-    except Exception: pass
-    finally: s.close()
 
-# --- ПОТОК 2: METRICS LOG PRINTER (CHARACTERISTICS|gens, MEDIAN|val, CHAMPION) ---
+# --- ПОТОК 2: METRICS LOG PRINTER ---
 def printer_worker():
     global max_generations, median_history, printer_active, champion_stats
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.connect(("localhost", 8800))
         s.sendall(b"I|AM|PRINTER\n")
-        s.setblocking(False)
-        buffer = ""
+        rfile = s.makefile('r', encoding='utf-8')
         specs_synced = False
         
         while system_running and printer_active:
-            try:
-                data = s.recv(65536).decode('utf-8')
-                if not data: break
-                buffer += data
-            except BlockingIOError:
-                time.sleep(0.01)
+            line = rfile.readline()
+            if not line: 
+                break
+            line = line.strip()
+            
+            if line == "FINISHWORKING":
+                printer_active = False
+                break
+            if not line or "|" not in line: 
                 continue
-            except Exception: break
                 
-            while "\n" in buffer:
-                line, buffer = buffer.split("\n", 1)
-                line = line.strip()
-                if line == "FINISHWORKING":
-                    printer_active = False
-                    break
-                if not line or "|" not in line: continue
-                    
-                parts = line.split("|")
-                if parts[0] == "CHARACTERISTICS" and not specs_synced:
-                    with data_lock: max_generations = int(parts[1])
-                    specs_synced = True
-                    continue
-                elif parts[0] == "MEDIAN":
-                    median_val = float(parts[1])
-                    with data_lock: median_history.append(median_val)
-                    bar = "█" * max(1, min(20, int(500 / (median_val + 1)))) + "░" * (20 - max(1, min(20, int(500 / (median_val + 1)))))
-                    console.print(f"📉 [cyan][GLOBAL LOG][/cyan] Gen {len(median_history):>3}: Median {median_val:8.2f} |[green]{bar}[/green]|")
-                elif parts[0] == "GENERATION_CHAMPION":
-                    with data_lock:
-                        champion_stats["Pitch"] = f"{float(parts[1]):.2f}°"
-                        champion_stats["Yaw"] = f"{float(parts[2]):.2f}°"
-                        champion_stats["Fuel"] = f"{float(parts[3]):.1f} kg"
-                        champion_stats["BurnRate"] = f"{float(parts[4]):.1f} kg/s"
-                        champion_stats["Mass"] = f"{float(parts[5]):.1f} kg"
-                        champion_stats["MissDistance"] = f"{float(parts[9]):.2f} m"
-                        champion_stats["IsFinal"] = False
-                elif parts[0] == "CHAMPION":
-                    with data_lock:
-                        champion_stats["Pitch"] = f"{float(parts[1]):.2f}°"
-                        champion_stats["Yaw"] = f"{float(parts[2]):.2f}°"
-                        champion_stats["Fuel"] = f"{float(parts[3]):.1f} kg"
-                        champion_stats["BurnRate"] = f"{float(parts[4]):.1f} kg/s"
-                        champion_stats["Mass"] = f"{float(parts[5]):.1f} kg"
-                        champion_stats["MissDistance"] = f"{float(parts[9]):.2f} m"
-                        champion_stats["IsFinal"] = True
-                    printer_active = False
-    except Exception: pass
-    finally: s.close()
+            parts = line.split("|")
+            if parts[0] == "CHARACTERISTICS" and not specs_synced:
+                with data_lock: 
+                    max_generations = int(parts[1])
+                specs_synced = True
+                continue
+            elif parts[0] == "MEDIAN":
+                median_val = float(parts[1])
+                with data_lock: 
+                    median_history.append(median_val)
+                bar = "█" * max(1, min(20, int(500 / (median_val + 1)))) + "░" * (20 - max(1, min(20, int(500 / (median_val + 1)))))
+                console.print(f"📉 [cyan][GLOBAL LOG][/cyan] Gen {len(median_history):>3}: Median {median_val:8.2f} |[green]{bar}[/green]|")
+            elif parts[0] == "GENERATION_CHAMPION":
+                with data_lock:
+                    champion_stats["Pitch"] = f"{float(parts[1]):.2f}°"
+                    champion_stats["Yaw"] = f"{float(parts[2]):.2f}°"
+                    champion_stats["Fuel"] = f"{float(parts[3]):.1f} kg"
+                    champion_stats["BurnRate"] = f"{float(parts[4]):.1f} kg/s"
+                    champion_stats["Mass"] = f"{float(parts[5]):.1f} kg"
+                    champion_stats["MissDistance"] = f"{float(parts[9]):.2f} m"
+                    champion_stats["IsFinal"] = False
+            elif parts[0] == "CHAMPION":
+                with data_lock:
+                    champion_stats["Pitch"] = f"{float(parts[1]):.2f}°"
+                    champion_stats["Yaw"] = f"{float(parts[2]):.2f}°"
+                    champion_stats["Fuel"] = f"{float(parts[3]):.1f} kg"
+                    champion_stats["BurnRate"] = f"{float(parts[4]):.1f} kg/s"
+                    champion_stats["Mass"] = f"{float(parts[5]):.1f} kg"
+                    champion_stats["MissDistance"] = f"{float(parts[9]):.2f} m"
+                    champion_stats["IsFinal"] = True
+                printer_active = False
+    except Exception as e: 
+        console.print(f"[red][PRINTER ERROR][/red] {e}")
+    finally: 
+        s.close()
 
-# --- ПОТОК 3: CONFIG INJECTOR (Инжектирует строго палки) ---
+
+# --- ПОТОК 3: CONFIG INJECTOR ---
 def parser_worker():
     global trigger_injection, status_message
     while system_running:
@@ -267,10 +245,12 @@ def parser_worker():
                 trigger_injection = False
         time.sleep(0.05)
 
-# --- ИНЖЕКЦИЯ И СТАРТ ВСЕХ СЕТЕВЫХ ПОТОКОВ В ФОНЕ ---
+
+# --- ЗАПУСК ФОНОВЫХ ПОТОКОВ ---
 threading.Thread(target=radar_worker, daemon=True).start()
 threading.Thread(target=printer_worker, daemon=True).start()
 threading.Thread(target=parser_worker, daemon=True).start()
+
 
 # --- ГЛАВНЫЙ ЦИКЛ ОБРАБОТКИ СОБЫТИЙ И ОТРИСОВКИ ---
 while system_running:
@@ -298,14 +278,19 @@ while system_running:
                 elif event.key == pygame.K_RETURN:
                     active_field = None
                 else:
-                    # Разрешаем вводить цифры, точку и коварный знак МИНУС
                     if len(input_fields[active_field]) < 12:
-                        if event.unicode in "0123456789.-":
-                            input_fields[active_field] += event.unicode
+                        if active_field == "Planet":
+                            # Для планеты разрешаем только латинские буквы (ввод кодов типа Ea, Ma)
+                            if event.unicode.isalpha():
+                                input_fields[active_field] += event.unicode
+                        else:
+                            # Для остальных полей — стандартный цифровой фильтр
+                            if event.unicode in "0123456789.-":
+                                input_fields[active_field] += event.unicode
+
 
 
                         
-        # Интерактивное вращение 3D-пространства мышкой
         if event.type == pygame.MOUSEBUTTONDOWN:
             if event.button == 1:
                 active_field = None
@@ -313,24 +298,22 @@ while system_running:
                     if rect.collidepoint(mx, my):
                         active_field = field_name
                         
-                # Клик по кнопке инжекции параметров (Золотой стандарт палок)
-                                # Клик по кнопке инжекции параметров с жесткой фильтрацией хлама
-                                # Клик по кнопке инжекции параметров (Валидацию углов отдаем полностью в Go)
-                                # Клик по кнопке инжекции параметров (Разрешаем отрицательные X и Z для 4-х квадрантов)
+                # Клик по кнопке инжекции параметров (Валидацию углов и ТТХ отдаем полностью в Go)
                 if launch_btn_rect.collidepoint(mx, my) and not trigger_injection:
                     try:
-                        # 1. Проверяем целые числа
+                        planet_val = input_fields["Planet"]
+                        
+                        # 1. Считываем и проверяем целые числа
                         tgt_x = int(input_fields["Target X"])
-                        tgt_y = int(input_fields["Target Y"]) # Высота
+                        tgt_y = int(input_fields["Target Y"])
                         tgt_z = int(input_fields["Target Z"])
                         pop_size = int(input_fields["PopSize"])
                         gens_count = int(input_fields["Gens"])
                         
-                        # ИСПРАВЛЕНО: Убраны ограничения на знак минус для X и Z. Только Y (высота) обязана быть >= 0!
                         if tgt_y < 0 or pop_size <= 0 or gens_count <= 0:
                             raise ValueError("Height, size, and generations must be positive!")
 
-                        # 2. Проверяем ТТХ ракеты (float)
+                        # 2. Считываем ТТХ ракеты (float)
                         pitch_val = float(input_fields["Pitch"])
                         yaw_val = float(input_fields["Yaw"])
                         fuel_val = float(input_fields["Fuel"])
@@ -340,13 +323,20 @@ while system_running:
                         if fuel_val < 0 or burn_val <= 0 or mass_val <= 0:
                             raise ValueError("Mass, fuel, and rate must be positive!")
 
-                        if abs(pitch_val) > 3600.0 or abs(yaw_val) > 3600.0:
-                            raise ValueError("Angle values are too extreme!")
-
-                        efficiency_val = 800.0 + (burn_val / mass_val) * 1500.0
+                        # --- ДИНАМИЧЕСКИЙ РАСЧЕТ ЭФФЕКТИВНОСТИ ДВИГАТЕЛЯ ---
+                        gravity_map = {"Me": 3.70, "Ve": 8.87, "Ea": 9.81, "Mo": 1.62, "Ma": 3.71, "Ju": 24.79, "Sa": 10.44, "Ur": 8.87, "Ne": 11.15}
+                        g_current = gravity_map.get(planet_val, 9.81)
                         
-                        line1 = f"{tgt_x}|{tgt_y}|{tgt_z}\n"
-                        line2 = f"{pitch_val}|{yaw_val}|{fuel_val}|{burn_val}|{mass_val}|{efficiency_val:.1f}\n"
+                        # Коэффициент 1.5 для уверенного отрыва ракеты вверх
+                        calculated_eff = ((mass_val + fuel_val) * g_current / burn_val) * 1.5
+                        
+                        # Рамки core-ограничений (от 500 до 2500, как в core)
+                        if calculated_eff < 500.0: calculated_eff = 500.0
+                        if calculated_eff > 2500.0: calculated_eff = 2500.0
+
+                        # Строгое формирование пакета палок для Go-сервера
+                        line1 = f"{planet_val}|{tgt_x}|{tgt_y}|{tgt_z}\n"
+                        line2 = f"{pitch_val}|{yaw_val}|{fuel_val}|{burn_val}|{mass_val}|{calculated_eff:.2f}\n"
                         line3 = f"{pop_size}|{gens_count}\n"
                         
                         injection_data = line1 + line2 + line3
@@ -354,14 +344,28 @@ while system_running:
                         trigger_injection = True
                         
                     except ValueError as e:
-                        status_message = f"INPUT ERROR: {str(e) if 'must' in str(e) or 'extreme' in str(e) else 'Enter valid numbers only!'}"
+                        status_message = f"INPUT ERROR: {str(e) if 'must' in str(e) else 'Enter valid numbers only!'}"
 
-
-                        
-                # Проверяем зажатие ЛКМ в зоне 3D радара для вращения камеры
+                # Проверяем клик в зоне 3D радара для старта вращения сцены
                 if my < TOP_PANEL_HEIGHT and mx < RADAR_WIDTH:
                     is_dragging = True
                     last_mouse_pos = (mx, my)
+                    
+        if event.type == pygame.MOUSEBUTTONUP:
+            if event.button == 1:
+                is_dragging = False
+                
+        if event.type == pygame.MOUSEMOTION:
+            if is_dragging:
+                # ИСПРАВЛЕНО: Безопасное извлечение координат без падения распаковщика кортежа
+                last_mx, last_my = last_mouse_pos 
+                dx = mx - last_mx
+                dy = my - last_my
+                
+                cam_yaw += dx * 0.007
+                cam_pitch = max(-math.pi/2, min(math.pi/2, cam_pitch + dy * 0.007))
+                last_mouse_pos = (mx, my)
+
                     
         if event.type == pygame.MOUSEBUTTONUP:
             if event.button == 1:
@@ -397,54 +401,46 @@ while system_running:
     if len(cur_trajectories) == 0 and cur_incoming:
         cur_trajectories = cur_incoming.copy()
         
-    # ИСПРАВЛЕНО: Безопасный плоский список для max(), исключающий кортежи
+    # Сбор физических координат для расчета динамического масштабирования сетки
     coords_list = [1.0]
     if cur_target_x is not None: coords_list.append(cur_target_x)
     if cur_target_y is not None: coords_list.append(cur_target_y)
     if cur_target_z is not None: coords_list.append(cur_target_z)
     
-    # ИСПРАВЛЕНО: Строгая валидация пар координат перед отправкой в pygame.draw.lines
-    for color, pts in cur_trajectories.values():
-        if pts:
-            s_pts = []
-            for px, py, pz in pts:
-                res = project_3d(px, py, pz, max_bound)
-                # Проверяем, что project_3d вернул честный кортеж из двух int-чисел
-                if isinstance(res, tuple) and len(res) == 2:
-                    if isinstance(res[0], int) and isinstance(res[1], int):
-                        s_pts.append(res)
-            
-            # Отрисовываем, только если у нас набралось как минимум 2 валидные точки
-            if len(s_pts) > 1:
-                pygame.draw.lines(screen, color, False, s_pts, 2)
-                
     max_bound = max(coords_list)
 
-
-    # Отрисовка трехмерной координатной сетки сцены (Оси X, Y, Z)
+    # Отрисовка трехмерной координатной сетки осей сцены (X - Красная, Y - Зеленая, Z - Синяя)
     o_x, o_y = project_3d(0, 0, 0, max_bound)
     ax_x, ay_x = project_3d(max_bound, 0, 0, max_bound)
     ax_y, ay_y = project_3d(0, max_bound, 0, max_bound)
     ax_z, ay_z = project_3d(0, 0, max_bound, max_bound)
     
-    pygame.draw.line(screen, (150, 50, 50), (o_x, o_y), (ax_x, ay_x), 1) # Axis X
-    pygame.draw.line(screen, (50, 150, 50), (o_x, o_y), (ax_y, ay_y), 2) # Axis Y (Высота)
-    pygame.draw.line(screen, (50, 50, 150), (o_x, o_y), (ax_z, ay_z), 1) # Axis Z
+    pygame.draw.line(screen, (150, 50, 50), (o_x, o_y), (ax_x, ay_x), 1)  # Оси X
+    pygame.draw.line(screen, (50, 150, 50), (o_x, o_y), (ax_y, ay_y), 2)  # Высота Y
+    pygame.draw.line(screen, (50, 50, 150), (o_x, o_y), (ax_z, ay_z), 1)  # Глубина Z
 
-    # Отрисовка трехмерной мишени (3D Цель)
+    # Отрисовка трехмерной мишени захвата цели
     if cur_target_x is not None and cur_target_y is not None:
         tx, ty = project_3d(cur_target_x, cur_target_y, cur_target_z, max_bound)
         pygame.draw.circle(screen, (255, 50, 50), (tx, ty), 8, 2)
         pygame.draw.circle(screen, (255, 50, 50), (tx, ty), 2)
 
-    # Отрисовка шлейфов трехмерного полета популяции ракет
+    # Отрисовка шлейфов траекторий полета ракет с автоматическим сведением типов проекции
     for color, pts in cur_trajectories.values():
-        s_pts = [project_3d(px, py, pz, max_bound) for px, py, pz in pts]
-        if len(s_pts) > 1:
-            pygame.draw.lines(screen, color, False, s_pts, 2)
+        if pts:
+            s_pts = []
+            for px, py, pz in pts:
+                res = project_3d(px, py, pz, max_bound)
+                if isinstance(res, tuple) and len(res) == 2:
+                    s_pts.append(res)
+            
+            if len(s_pts) > 1:
+                pygame.draw.lines(screen, color, False, s_pts, 2)
 
+    # Оверлейный информационный интерфейс
     screen.blit(font.render("🛰️ LIVE 3D TELEMETRY RADAR (DRAG TO ROTATE)", True, (0, 255, 200)), (20, 20))
     screen.blit(font.render("Use [+] and [-] keys to zoom vector field", True, (130, 130, 150)), (20, 42))
+
 
     # =========================================================================
     # 2. 📊 ЗОНА МЕДИАНЫ (ПРАВЫЙ ВЕРХНИЙ СЕКТОР)

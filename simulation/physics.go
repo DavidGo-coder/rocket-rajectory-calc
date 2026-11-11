@@ -24,6 +24,34 @@ const (
 	bold                  = "\x1b[1m"
 )
 
+func readPlanetCharacteristics(bufferedReader *bufio.Reader) (float64, float64, float64, float64, error) {
+	listCharacerisics, err := core.ReadInputSliced(bufferedReader)
+	if err != nil {
+		return 0.0, 0.0, 0.0, 0.0, err
+	}
+
+	radius, err := core.ParseFloat(listCharacerisics, 0)
+	if err != nil {
+		return 0.0, 0.0, 0.0, 0.0, err
+	}
+	airResistance, err := core.ParseFloat(listCharacerisics, 1)
+	if err != nil {
+		return 0.0, 0.0, 0.0, 0.0, err
+	}
+
+	gravity, err := core.ParseFloat(listCharacerisics, 2)
+	if err != nil {
+		return 0.0, 0.0, 0.0, 0.0, err
+	}
+
+	height, err := core.ParseFloat(listCharacerisics, 3)
+	if err != nil {
+		return 0.0, 0.0, 0.0, 0.0, err
+	}
+
+	return radius, airResistance, gravity, height, nil
+}
+
 func readCalculationParameters(listCharacerisics []string) (int, int, int, int, int, error) {
 	targetX, err := core.ParseInt(listCharacerisics, 0)
 	if err != nil {
@@ -53,7 +81,7 @@ func readCalculationParameters(listCharacerisics []string) (int, int, int, int, 
 	return targetX, targetY, targetZ, populationSize, length, nil
 }
 
-func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinateZ, populationSize int, rocketPopulation []core.Rocket) ([]core.Rocket, float64) {
+func CalculationTrajectory(radius, airResistance, gravity, height float64, targetCoordinateX, targetCoordinateY, targetCoordinateZ, populationSize int, rocketPopulation []core.Rocket) ([]core.Rocket, float64) {
 	if len(rocketPopulation) < populationSize {
 		populationSize = len(rocketPopulation)
 	}
@@ -88,7 +116,7 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 	channelResultSimulation := make(chan ResultSimulation, populationSize)
 
 	for countSimulation := 0; countSimulation < populationSize; countSimulation++ {
-		go func(index int, fuel, pitchDegree, yawDegree, burnRate, engineEfficiency, bodyMass float64) {
+		go func(index int, fuel, pitchDegree, yawDegree, burnRate, engineEfficiency, bodyMass, timeSimulation, radius, airResistance, gravity, height float64) {
 			defer wg.Done()
 
 			pitchRadians := pitchDegree * math.Pi / 180.0
@@ -108,7 +136,7 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 
 			minDistToTarget := math.Sqrt(targetX*targetX + targetY*targetY + targetZ*targetZ)
 
-			for time < 275.0 {
+			for time < timeSimulation {
 				currentMass := bodyMass + fuel
 				if currentMass < 0.1 {
 					currentMass = 0.1
@@ -134,7 +162,11 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 				var fdragX, fdragY, fdragZ float64
 				v := math.Sqrt(vx*vx + vy*vy + vz*vz)
 				if v > 0.001 {
-					currentDragCoef := core.AirResistance * math.Exp(-y/8500.0)
+					currentDragCoef := 0.0
+					if airResistance > 0 && height > 1.0 {
+						currentDragCoef = airResistance * math.Exp(-y/height)
+					}
+
 					fdragTotal := currentDragCoef * v * v
 
 					fdragX = fdragTotal * (vx / v)
@@ -142,8 +174,11 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 					fdragZ = fdragTotal * (vz / v)
 				}
 
-				t := core.RadiusPlanetEarth / (core.RadiusPlanetEarth + y)
-				currentGravitation := core.GravitationalConstant * (t * t)
+				currentGravitation := 0.0
+				if radius > 0 && radius < 1e15 {
+					t := radius / (radius + y)
+					currentGravitation = gravity * (t * t)
+				}
 
 				ax := (thrustForceX - fdragX) / currentMass
 				ay := ((thrustForceY - fdragY) / currentMass) - currentGravitation
@@ -157,13 +192,15 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 				vy += ay * core.OneMomentSimulation
 				vz += az * core.OneMomentSimulation
 
-				if y <= 0 && vy < 0 {
+				if radius > 0 && y <= 0 && vy < 0 {
 					y = 0
 					if time < 0.5 || thrustForceY > currentGravitation {
 						vy = 0
 					} else {
 						x -= vx * core.OneMomentSimulation
+						z -= vz * core.OneMomentSimulation
 						vx = 0
+						vz = 0
 						vy = 0
 						trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
 						break
@@ -201,11 +238,12 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 			channelResultSimulation <- ResultSimulation{
 				x:             x,
 				y:             maxY,
+				z:             z,
 				score:         efficiencyScore,
 				trajectoryCSV: strings.Join(trajectoryPoints, ";"),
 				resultIndex:   index,
 			}
-		}(countSimulation, rocketPopulation[countSimulation].Fuel, rocketPopulation[countSimulation].PitchDegree, rocketPopulation[countSimulation].YawDegree, rocketPopulation[countSimulation].BurnRate, rocketPopulation[countSimulation].EngineEfficiency, rocketPopulation[countSimulation].BodyMass)
+		}(countSimulation, rocketPopulation[countSimulation].Fuel, rocketPopulation[countSimulation].PitchDegree, rocketPopulation[countSimulation].YawDegree, rocketPopulation[countSimulation].BurnRate, rocketPopulation[countSimulation].EngineEfficiency, rocketPopulation[countSimulation].BodyMass, core.TimeSimulation, radius, airResistance, gravity, height)
 	}
 	wg.Wait()
 	close(channelResultSimulation)
@@ -214,6 +252,7 @@ func CalculationTrajectory(targetCoordinateX, targetCoordinateY, targetCoordinat
 		rocketPopulation[result.resultIndex].Fitness = result.score
 		rocketPopulation[result.resultIndex].X = result.x
 		rocketPopulation[result.resultIndex].Y = result.y
+		rocketPopulation[result.resultIndex].Z = result.z
 		rocketPopulation[result.resultIndex].TrajectoryCSV = result.trajectoryCSV
 	}
 
@@ -272,6 +311,10 @@ func main() {
 	tools.Writer.Flush()
 	fmt.Printf("🤝 %s[HANDSHAKE]%s Sent identity 'I|AM|PHYSICS' to remote server.\n", blue, reset)
 
+	radius := 0.0
+	airResistance := 0.0
+	gravity := 0.0
+	height := 0.0
 	for {
 		obtainedCommand, err := core.ReadInput(tools.Reader)
 		if err != nil {
@@ -302,7 +345,7 @@ func main() {
 				continue
 			}
 
-			bestRockets, median := CalculationTrajectory(targetX, targetY, targetZ, populationSize, rocketPopulation)
+			bestRockets, median := CalculationTrajectory(radius, airResistance, gravity, height, targetX, targetY, targetZ, populationSize, rocketPopulation)
 
 			_, err = fmt.Fprintf(tools.Writer, "%v|%v\n", median, len(bestRockets))
 			if err != nil {
@@ -317,15 +360,25 @@ func main() {
 					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed to stream optimized rocket DNA payload back to server: %v\n", red, reset, err)
 					break
 				}
-				tools.Writer.Flush()
 			}
+			tools.Writer.Flush()
+
 			fmt.Printf("📤 %s[TRANSMISSION]%s Successfully sent back median (%.2f) and %d best rocket DNA sets.\n",
 				green, reset, median, len(bestRockets))
+		case "COMMAND2":
+			radius, airResistance, gravity, height, err = readPlanetCharacteristics(tools.Reader)
+			if err != nil {
+				fmt.Printf("❌ %s[PLANET DATA ERROR]%s Failed to read or parse new environment metrics: %v\n", red, reset, err)
+				return
+			}
+
+			fmt.Printf("🌍 %s[ENV UPDATE]%s Applied new planetary physics (G: %.2f, Atmosphere Height: %.0f)\n", green, reset, gravity, height)
 
 		case "FINISHWORKING":
 			fmt.Printf("🛑 %s[SHUTDOWN]%s Received termination command from server. Exiting...\n", yellow, reset)
 			return
 		default:
+
 			fmt.Printf("⚠️  %s[PROTOCOL WARNING]%s Received unknown command sequence from server: %s\n", yellow, reset, obtainedCommand)
 			continue
 		}

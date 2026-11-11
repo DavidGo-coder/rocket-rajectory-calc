@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"io"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -51,19 +52,56 @@ func ParseInt(slice []string, position int) (int, error) {
 	return int(result), err
 }
 
-func ValidationRocket(rocket Rocket, maximumBurnRate float64) Rocket {
-	if rocket.PitchDegree <= 1 {
-		rocket.PitchDegree = 1
+func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
+	baseMaxEfficiency := 2500.0
+
+	gravityRatio := gravity / 9.81
+	efficiencyBonus := math.Log(distance/50.0+1) * 500.0 * gravityRatio
+
+	maxEfficiency := baseMaxEfficiency + efficiencyBonus
+
+	totalMass := rocket.BodyMass + rocket.Fuel
+	baseEfficiency := 1500.0
+	minBurnToStart := (totalMass * gravity) / baseEfficiency
+
+	flyAbilityCoefficient := 1.5
+	distanceBonus := math.Log(distance/100.0+1) * 8.0
+
+	maximumBurnRate := (minBurnToStart * flyAbilityCoefficient) + distanceBonus
+
+	if gravity == 0.0 {
+		maximumBurnRate = rocket.Fuel
+		if maximumBurnRate < distanceBonus {
+			maximumBurnRate = distanceBonus
+		}
+
+		if rocket.PitchDegree <= 1 {
+			rocket.PitchDegree = 1
+		}
+		if rocket.PitchDegree >= 359 {
+			rocket.PitchDegree = math.Mod(rocket.PitchDegree, 360)
+		}
+		if rocket.YawDegree <= 1 {
+			rocket.YawDegree = 1
+		}
+		if rocket.YawDegree >= 359 {
+			rocket.YawDegree = math.Mod(rocket.YawDegree, 360)
+		}
+	} else {
+		if rocket.PitchDegree <= 1 {
+			rocket.PitchDegree = 1
+		}
+		if rocket.PitchDegree >= 179 {
+			rocket.PitchDegree = 179
+		}
+		if rocket.YawDegree <= 1 {
+			rocket.YawDegree = 1
+		}
+		if rocket.YawDegree >= 179 {
+			rocket.YawDegree = 179
+		}
 	}
-	if rocket.PitchDegree >= 179 {
-		rocket.PitchDegree = 179
-	}
-	if rocket.YawDegree <= 1 {
-		rocket.YawDegree = 1
-	}
-	if rocket.YawDegree >= 179 {
-		rocket.YawDegree = 179
-	}
+
 	if rocket.Fuel < 5.0 {
 		rocket.Fuel = 5.0
 	}
@@ -73,11 +111,11 @@ func ValidationRocket(rocket Rocket, maximumBurnRate float64) Rocket {
 	if rocket.EngineEfficiency < 500.0 {
 		rocket.EngineEfficiency = 500.0
 	}
-	if rocket.EngineEfficiency > 2500.0 {
-		rocket.EngineEfficiency = 2500.0
+	if rocket.EngineEfficiency > maxEfficiency {
+		rocket.EngineEfficiency = maxEfficiency
 	}
-	if rocket.EngineEfficiency*rocket.BurnRate < (rocket.BodyMass+rocket.Fuel)*GravitationalConstant {
-		rocket.BurnRate = (rocket.BodyMass + rocket.Fuel) * GravitationalConstant / rocket.EngineEfficiency
+	if gravity > 0 && rocket.EngineEfficiency*rocket.BurnRate < (rocket.BodyMass+rocket.Fuel)*gravity {
+		rocket.BurnRate = (rocket.BodyMass + rocket.Fuel) * gravity * 1.3 / rocket.EngineEfficiency
 	}
 	if rocket.BurnRate > maximumBurnRate {
 		rocket.BurnRate = maximumBurnRate
@@ -122,13 +160,13 @@ func ParseRocketCharacteristics(rocketParameters []string) (Rocket, error) {
 	return rocket, err
 }
 
-func ParseRocket(rocketParameters []string, maximumBurnRate float64) (Rocket, error) {
+func ParseRocket(rocketParameters []string, distance, maximumBurnRate, gravity float64) (Rocket, error) {
 	rocket, err := ParseRocketCharacteristics(rocketParameters)
 	if err != nil {
 		return Rocket{}, err
 	}
 
-	rocket = ValidationRocket(rocket, maximumBurnRate)
+	rocket = ValidationRocket(rocket, distance, gravity)
 	return rocket, nil
 }
 
@@ -151,7 +189,7 @@ func ParseNRocket(totalRocket int, connectionReader *bufio.Reader) ([]Rocket, er
 	return rockets, nil
 }
 
-func ParseNRocketValidated(totalRocket int, connectionReader *bufio.Reader, maximumBurnRate float64) ([]Rocket, error) {
+func ParseNRocketValidated(totalRocket int, connectionReader *bufio.Reader, distance, maximumBurnRate, gravity float64) ([]Rocket, error) {
 	rockets := make([]Rocket, totalRocket)
 
 	for countRocket := 0; countRocket < totalRocket; countRocket++ {
@@ -160,7 +198,7 @@ func ParseNRocketValidated(totalRocket int, connectionReader *bufio.Reader, maxi
 		if err != nil {
 			return rockets, err
 		}
-		rocket, err := ParseRocket(rocketParameters, maximumBurnRate)
+		rocket, err := ParseRocket(rocketParameters, distance, maximumBurnRate, gravity)
 		if err != nil {
 			return rockets, err
 		}

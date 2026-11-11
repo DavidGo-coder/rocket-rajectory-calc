@@ -41,10 +41,10 @@ func parseMedians(bufferedReader *bufio.Reader, currentGeneration int) ([]float6
 		}
 
 		medianHistory = append(medianHistory, median)
+	}
 
-		if currentGeneration%5 == i {
-			currentMedian = median
-		}
+	if len(medianHistory) > 0 {
+		currentMedian = medianHistory[currentGeneration%len(medianHistory)]
 	}
 
 	return medianHistory, currentMedian, nil
@@ -69,74 +69,92 @@ func parseCharaceristics(bufferedReader *bufio.Reader) (int, int, error) {
 	return count, length, nil
 }
 
-func parseFirstCharacterisics(bufferedReader *bufio.Reader) (int, float64, core.Rocket, error) {
+func parseFirstCharacterisics(bufferedReader *bufio.Reader) (int, int, float64, float64, float64, core.Rocket, error) {
 	rawFirstCharacteristics, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
-		return 0, 0.0, core.Rocket{}, err
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
 	populationSize, err := core.ParseInt(rawFirstCharacteristics, 0)
 	if err != nil {
-		return 0, 0.0, core.Rocket{}, err
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
-	maximumBurnRate, err := core.ParseFloat(rawFirstCharacteristics, 1)
+	generations, err := core.ParseInt(rawFirstCharacteristics, 1)
 	if err != nil {
-		return 0, 0.0, core.Rocket{}, err
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
+	}
+
+	distance, err := core.ParseFloat(rawFirstCharacteristics, 2)
+	if err != nil {
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
+	}
+
+	maximumBurnRate, err := core.ParseFloat(rawFirstCharacteristics, 3)
+	if err != nil {
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
+	}
+
+	generation, err := core.ParseFloat(rawFirstCharacteristics, 4)
+	if err != nil {
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
 	rocket, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
-		return 0, 0.0, core.Rocket{}, err
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
 	firstRocket, err := core.ParseRocketCharacteristics(rocket)
 	if err != nil {
-		return 0, 0.0, core.Rocket{}, err
+		return 0, 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
-	return populationSize, maximumBurnRate, firstRocket, nil
+	return populationSize, generations, distance, maximumBurnRate, generation, firstRocket, nil
 }
 
-func FirstGeneticCalculation(firstRocket core.Rocket, populationSize int, maximumBurnRate float64) []core.Rocket {
-	initialPopulation := make([]core.Rocket, 0, populationSize)
+func firstChild(firstRocket core.Rocket, distance, gravity float64) core.Rocket {
+	pitch := firstRocket.PitchDegree + (((rand.Float64() * 20.0) - 10.0) * 50.0)
+	yaw := firstRocket.YawDegree + (((rand.Float64() * 20.0) - 10.0) * 50.0)
+	fuel := firstRocket.Fuel + (((rand.Float64() * 20.0) - 10.0) * (firstRocket.Fuel * 0.1))
+	burnRate := firstRocket.BurnRate + (((rand.Float64() * 20.0) - 10.0) * 5)
+	engineEfficiency := firstRocket.EngineEfficiency + ((rand.Float64()*100.0 - 50.0) * 4000.0)
 
-	firstRocket = core.ValidationRocket(firstRocket, maximumBurnRate)
+	rocket := core.Rocket{
+		PitchDegree:      pitch,
+		YawDegree:        yaw,
+		Fuel:             fuel,
+		BurnRate:         burnRate,
+		EngineEfficiency: engineEfficiency,
+		BodyMass:         firstRocket.BodyMass,
+	}
 
-	initialPopulation = append(initialPopulation, firstRocket)
+	rocket = core.ValidationRocket(rocket, distance, gravity)
+	return rocket
+}
+
+func FirstGeneticCalculation(firstRocket core.Rocket, populationSize int, distance, gravity float64) []core.Rocket {
+	population := make([]core.Rocket, 0, populationSize)
+
+	firstRocket = core.ValidationRocket(firstRocket, distance, gravity)
+
+	population = append(population, firstRocket)
 
 	if populationSize > 6 {
-		initialPopulation = append(initialPopulation, core.Rocket{PitchDegree: 135.0, YawDegree: 45.0, Fuel: 100.0, BurnRate: firstRocket.BurnRate, EngineEfficiency: 2000.0})
 
-		initialPopulation = append(initialPopulation, core.Rocket{PitchDegree: 135.0, YawDegree: 135.0, Fuel: 100.0, BurnRate: 8.0, EngineEfficiency: 2000.0})
-
-		initialPopulation = append(initialPopulation, core.Rocket{PitchDegree: 45.0, YawDegree: 135.0, Fuel: 100.0, BurnRate: firstRocket.BurnRate, EngineEfficiency: 2000.0})
-
-		initialPopulation = append(initialPopulation, core.Rocket{PitchDegree: 45.0, YawDegree: 45.0, Fuel: 100.0, BurnRate: firstRocket.BurnRate, EngineEfficiency: 2000.0})
+		population = append(population, core.Rocket{PitchDegree: 135.0, YawDegree: 45.0, Fuel: 100.0, BurnRate: firstRocket.BurnRate, EngineEfficiency: 2000.0})
+		population = append(population, core.Rocket{PitchDegree: 135.0, YawDegree: 135.0, Fuel: 100.0, BurnRate: 8.0, EngineEfficiency: 2000.0})
+		population = append(population, core.Rocket{PitchDegree: 45.0, YawDegree: 135.0, Fuel: 100.0, BurnRate: firstRocket.BurnRate, EngineEfficiency: 2000.0})
+		population = append(population, core.Rocket{PitchDegree: 45.0, YawDegree: 45.0, Fuel: 100.0, BurnRate: firstRocket.BurnRate, EngineEfficiency: 2000.0})
 	}
 
-	for i := len(initialPopulation); i < populationSize; i++ {
-		pitchRand := firstRocket.PitchDegree + (((rand.Float64() * 20.0) - 10.0) * 50.0)
-		yawRand := firstRocket.YawDegree + (((rand.Float64() * 20.0) - 10.0) * 50.0)
-		fuelRand := firstRocket.Fuel + (((rand.Float64() * 20.0) - 10.0) * (firstRocket.Fuel * 0.1))
-		burnRateRand := firstRocket.BurnRate + (((rand.Float64() * 20.0) - 10.0) * 5)
-		engineEfficiencyRand := firstRocket.EngineEfficiency + ((rand.Float64()*100.0 - 50.0) * 4000.0)
-
-		rocketRand := core.Rocket{
-			PitchDegree:      pitchRand,
-			YawDegree:        yawRand,
-			Fuel:             fuelRand,
-			BurnRate:         burnRateRand,
-			EngineEfficiency: engineEfficiencyRand,
-			BodyMass:         firstRocket.BodyMass,
-		}
-
-		rocketRand = core.ValidationRocket(rocketRand, maximumBurnRate)
-		initialPopulation = append(initialPopulation, rocketRand)
+	for i := len(population); i < populationSize; i++ {
+		rocket := firstChild(firstRocket, distance, gravity)
+		population = append(population, rocket)
 	}
-	return initialPopulation
+	return population
 }
 
-func createChild(firstParent, secondParent core.Rocket, bodyMass, maximumBurnRate, medianCoefficient float64, coefficient int) core.Rocket {
+func createChild(firstParent, secondParent core.Rocket, bodyMass, distance, medianCoefficient, coefficient, gravity float64) core.Rocket {
 	childPitchRand := rand.Float64()
 	childYawRand := rand.Float64()
 	childFuelRand := rand.Float64()
@@ -158,14 +176,14 @@ func createChild(firstParent, secondParent core.Rocket, bodyMass, maximumBurnRat
 		BodyMass:         bodyMass,
 	}
 
-	child = core.ValidationRocket(child, maximumBurnRate)
+	child = core.ValidationRocket(child, distance, gravity)
 
 	return child
 }
 
-func createEmergencyChild(bodyMass, maximumBurnRate float64) core.Rocket {
-	ChildPitch := rand.Float64() * 89
-	ChildYaw := rand.Float64() * 89
+func createEmergencyChild(bodyMass, distance, maximumBurnRate, gravity float64) core.Rocket {
+	ChildPitch := rand.Float64() * 179
+	ChildYaw := rand.Float64() * 179
 	ChildFuel := rand.Float64() * (bodyMass * 10)
 	ChildBurnRate := rand.Float64() * maximumBurnRate
 	ChildEngineEfficiency := rand.Float64()*2000 + 500
@@ -178,12 +196,11 @@ func createEmergencyChild(bodyMass, maximumBurnRate float64) core.Rocket {
 		EngineEfficiency: ChildEngineEfficiency,
 		BodyMass:         bodyMass,
 	}
-	child = core.ValidationRocket(child, maximumBurnRate)
+	child = core.ValidationRocket(child, distance, gravity)
 	return child
 }
 
-func GeneticCalculation(bestRockets []core.Rocket, populationSize int, medianHistory []float64, currentMedianFitness, bodyMass, maximumBurnRate float64, countGenerations int) []core.Rocket {
-
+func GeneticCalculation(bestRockets []core.Rocket, medianHistory []float64, currentMedianFitness, bodyMass, distance, maximumBurnRate, gravity float64, countGenerations, populationSize, generations int) []core.Rocket {
 	length := len(bestRockets)
 	if length == 0 {
 		return make([]core.Rocket, populationSize)
@@ -216,7 +233,7 @@ func GeneticCalculation(bestRockets []core.Rocket, populationSize int, medianHis
 			nextRocketPopulation = append(nextRocketPopulation, bestRockets[rand.IntN(length)])
 
 			for len(nextRocketPopulation) < populationSize {
-				emergencyChild := createEmergencyChild(bodyMass, maximumBurnRate)
+				emergencyChild := createEmergencyChild(bodyMass, distance, maximumBurnRate, gravity)
 
 				nextRocketPopulation = append(nextRocketPopulation, emergencyChild)
 			}
@@ -224,6 +241,7 @@ func GeneticCalculation(bestRockets []core.Rocket, populationSize int, medianHis
 		}
 	}
 
+	coefficient := max(0.001, 1.0-(float64(countGenerations)/float64(generations)))
 	parentIndex := 0
 	for len(nextRocketPopulation) < populationSize {
 		firstParent := sliceTenBestShuffledRocket[parentIndex%length]
@@ -231,7 +249,7 @@ func GeneticCalculation(bestRockets []core.Rocket, populationSize int, medianHis
 		parentIndex++
 
 		if len(nextRocketPopulation)%5 == 0 {
-			boostedChild := createChild(firstParent, secondParent, bodyMass, maximumBurnRate, medianCoefficient, 1)
+			boostedChild := createChild(firstParent, secondParent, bodyMass, distance, medianCoefficient, coefficient, gravity)
 			nextRocketPopulation = append(nextRocketPopulation, boostedChild)
 
 			if len(nextRocketPopulation) == populationSize {
@@ -242,7 +260,7 @@ func GeneticCalculation(bestRockets []core.Rocket, populationSize int, medianHis
 		}
 
 		if rand.IntN(100) < 5 {
-			mutatedChild := createChild(firstParent, secondParent, bodyMass, maximumBurnRate, 1, 10)
+			mutatedChild := createChild(firstParent, secondParent, bodyMass, distance, 1, coefficient*10.0, gravity)
 			nextRocketPopulation = append(nextRocketPopulation, mutatedChild)
 			if len(nextRocketPopulation) == populationSize {
 				break
@@ -250,7 +268,7 @@ func GeneticCalculation(bestRockets []core.Rocket, populationSize int, medianHis
 
 			continue
 		}
-		child := createChild(firstParent, secondParent, bodyMass, maximumBurnRate, 1, 1)
+		child := createChild(firstParent, secondParent, bodyMass, distance, 1, coefficient, gravity)
 		nextRocketPopulation = append(nextRocketPopulation, child)
 	}
 
@@ -291,6 +309,9 @@ func main() {
 	maximumBurnRate := 0.0
 	bodyMass := 0.0
 	populationSize := 0
+	generations := 0
+	surfaceGravity := 0.0
+	distance := 0.0
 
 	fmt.Printf("📡 %s[LISTENING]%s Waiting for commands from server...\n", cyan, reset)
 	for {
@@ -304,18 +325,20 @@ func main() {
 		case "COMMAND1":
 			fmt.Printf("\n⚡ %s[INITIALIZATION]%s Generating starting population...\n", blue, reset)
 
-			rawPopulationSize, rawMaximumBurnRate, firstRocket, err := parseFirstCharacterisics(tools.Reader)
+			PopSize, gens, targetDistance, MaxBurnRate, gravity, firstRocket, err := parseFirstCharacterisics(tools.Reader)
 			if err != nil {
 				fmt.Printf("💥 %s[PARSING ERROR]%s Failed to parse initial characteristics: %v\n", red, reset, err)
 				continue
 			}
 
-			firstRocket = core.ValidationRocket(firstRocket, rawMaximumBurnRate)
 			bodyMass = firstRocket.BodyMass
-			maximumBurnRate = rawMaximumBurnRate
-			populationSize = rawPopulationSize
+			maximumBurnRate = MaxBurnRate
+			generations = gens
+			populationSize = PopSize
+			surfaceGravity = gravity
+			distance = targetDistance
 
-			population := FirstGeneticCalculation(firstRocket, populationSize, maximumBurnRate)
+			population := FirstGeneticCalculation(firstRocket, populationSize, distance, surfaceGravity)
 
 			for i := 0; i < populationSize; i++ {
 				_, err = fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v\n",
@@ -325,8 +348,9 @@ func main() {
 					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed sending specimen %d: %v\n", red, reset, i, err)
 					return
 				}
-				tools.Writer.Flush()
 			}
+			tools.Writer.Flush()
+
 			fmt.Printf("🚀 %s[SUCCESS]%s Initial population of size %s%d%s successfully transmitted.\n",
 				green, reset, purple, populationSize, reset)
 
@@ -356,7 +380,7 @@ func main() {
 			fmt.Printf("\n🔄 %s[EVOLUTION]%s Processing %sGeneration #%d%s | Best Parent Miss: %s%.2f m%s\n",
 				cyan, reset, purple, countGenerations, reset, yellow, currentMedian, reset)
 
-			population := GeneticCalculation(bestRockets, populationSize, medianHistory, currentMedian, bodyMass, maximumBurnRate, countGenerations)
+			population := GeneticCalculation(bestRockets, medianHistory, currentMedian, bodyMass, distance, maximumBurnRate, surfaceGravity, countGenerations, populationSize, generations)
 
 			for i := 0; i < populationSize; i++ {
 				_, err = fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v\n",
@@ -366,8 +390,9 @@ func main() {
 					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed sending generation specimen %d: %v\n", red, reset, i, err)
 					return
 				}
-				tools.Writer.Flush()
 			}
+			tools.Writer.Flush()
+
 			fmt.Printf("🧬 %s[SUCCESS]%s Generation %s%d%s evolved. New DNA payload sent back.\n",
 				green, reset, purple, countGenerations, reset)
 

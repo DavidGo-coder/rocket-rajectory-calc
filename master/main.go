@@ -186,8 +186,8 @@ func startCalculation(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer
 		if err != nil {
 			return 0.0, []core.Rocket{}, err
 		}
-		bufferedWriter.Flush()
 	}
+	bufferedWriter.Flush()
 
 	median, length, err := parseMedianLength(bufferedReader)
 	if err != nil {
@@ -202,14 +202,29 @@ func startCalculation(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer
 	return median, bestRockets, nil
 }
 
-func startFirstAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer, firstRocket core.Rocket, populationSize int, maximumBurnRate float64) ([]core.Rocket, error) {
+func transferPlanetCharacteristics(radius, airResistance, gravity, height float64, bufferedWriter *bufio.Writer) error {
+	_, err := fmt.Fprintln(bufferedWriter, "COMMAND2")
+	if err != nil {
+		return err
+	}
+	bufferedWriter.Flush()
+
+	_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v\n", radius, airResistance, gravity, height)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func startFirstAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer, firstRocket core.Rocket, populationSize, generations int, distance, maximumBurnRate, gravity float64) ([]core.Rocket, error) {
 	_, err := fmt.Fprintln(bufferedWriter, "COMMAND1")
 	if err != nil {
 		return []core.Rocket{}, err
 	}
 	bufferedWriter.Flush()
 
-	_, err = fmt.Fprintf(bufferedWriter, "%v|%v\n", populationSize, maximumBurnRate)
+	_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v\n", populationSize, generations, distance, maximumBurnRate, gravity)
 	if err != nil {
 		return []core.Rocket{}, err
 	}
@@ -248,14 +263,12 @@ func startAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer, 
 			if err != nil {
 				return []core.Rocket{}, err
 			}
-			bufferedWriter.Flush()
 		}
 		if i+1 == len(medianHistory) {
 			_, err = fmt.Fprintf(bufferedWriter, "%v\n", medianHistory[i])
 			if err != nil {
 				return []core.Rocket{}, err
 			}
-			bufferedWriter.Flush()
 			break
 		}
 
@@ -263,16 +276,16 @@ func startAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer, 
 		if err != nil {
 			return []core.Rocket{}, err
 		}
-		bufferedWriter.Flush()
 	}
+	bufferedWriter.Flush()
 
 	for i := 0; i < len(bestRockets); i++ {
 		_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v\n", bestRockets[i].PitchDegree, bestRockets[i].YawDegree, bestRockets[i].Fuel, bestRockets[i].BurnRate, bestRockets[i].BodyMass, bestRockets[i].EngineEfficiency)
 		if err != nil {
 			return []core.Rocket{}, err
 		}
-		bufferedWriter.Flush()
 	}
+	bufferedWriter.Flush()
 
 	rocketPopulation, err := core.ParseNRocket(populationSize, bufferedReader)
 	if err != nil {
@@ -283,56 +296,53 @@ func startAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer, 
 	return rocketPopulation, err
 }
 
-func readAllInput(bufferedReader *bufio.Reader) (targetX, targetY, targetZ, populationSize, generations int, firstRocket core.Rocket, maximumBurnRate float64, err error) {
-	targetCoordinates, err := core.ReadInputSliced(bufferedReader)
+func readAllInput(bufferedReader *bufio.Reader) (planet string, targetX, targetY, targetZ, populationSize, generations int, firstRocket core.Rocket, err error) {
+	targetCoordinatesAndPlanet, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
-	targetX, err = core.ParseInt(targetCoordinates, 0)
+	targetX, err = core.ParseInt(targetCoordinatesAndPlanet, 1)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
-	targetY, err = core.ParseInt(targetCoordinates, 1)
+	targetY, err = core.ParseInt(targetCoordinatesAndPlanet, 2)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
-	targetZ, err = core.ParseInt(targetCoordinates, 2)
+	targetZ, err = core.ParseInt(targetCoordinatesAndPlanet, 3)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
 	rocketParameters, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
-	distance := math.Hypot(float64(targetX), float64(targetY))
-	maximumBurnRate = 20.0 + (distance / 50.0)
-
-	firstRocket, err = core.ParseRocket(rocketParameters, maximumBurnRate)
+	firstRocket, err = core.ParseRocketCharacteristics(rocketParameters)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
 	generalParameters, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
 	populationSize, err = core.ParseInt(generalParameters, 0)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
 	generations, err = core.ParseInt(generalParameters, 1)
 	if err != nil {
-		return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err
+		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
-	return targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, nil
+	return targetCoordinatesAndPlanet[0], targetX, targetY, targetZ, populationSize, generations, firstRocket, nil
 }
 
 func main() {
@@ -381,29 +391,35 @@ func main() {
 		case "I|AM|PRINTER":
 			printerTools = core.CreateTools(connection, connectionReader)
 			fmt.Printf("🖨️ %s[PRINTER READY]%s Logging node linked up. Prepare your papers, we are shifting into print mode!\n", bold, reset)
+		default:
+			fmt.Printf("an error occured")
 		}
 	}
 
 	fmt.Println("\n🤩 " + colorGreen + "════════ NET ORCHESTRA ASSEMBLED! Let's start the show! ════════" + reset)
 
 	defer func() {
-		if inputTools.Conn != nil {
+		if inputTools.Conn != nil && inputTools.Writer != nil {
 			_ = inputTools.Writer.Flush()
 			inputTools.Conn.Close()
 		}
-		if geneticTools.Conn != nil {
+
+		if geneticTools.Conn != nil && geneticTools.Writer != nil {
 			_ = geneticTools.Writer.Flush()
 			geneticTools.Conn.Close()
 		}
-		if simulationTools.Conn != nil {
+
+		if simulationTools.Conn != nil && simulationTools.Writer != nil {
 			_ = simulationTools.Writer.Flush()
 			simulationTools.Conn.Close()
 		}
-		if visualizationTools.Conn != nil {
+
+		if visualizationTools.Conn != nil && visualizationTools.Writer != nil {
 			_ = visualizationTools.Writer.Flush()
 			visualizationTools.Conn.Close()
 		}
-		if printerTools.Conn != nil {
+
+		if printerTools.Conn != nil && printerTools.Writer != nil {
 			_ = printerTools.Writer.Flush()
 			printerTools.Conn.Close()
 		}
@@ -416,10 +432,87 @@ func main() {
 
 	defer finishWorking(geneticTools.Writer, simulationTools.Writer, visualizationTools.Writer, printerTools.Writer)
 
-	targetX, targetY, targetZ, populationSize, generations, firstRocket, maximumBurnRate, err := readAllInput(inputTools.Reader)
+	planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err := readAllInput(inputTools.Reader)
 	if err != nil {
 		fmt.Printf("😤 %s[DATA CORRUPTION]%s The parser sent completely broken metrics instead of numbers: %v\n", red, reset, err)
 	}
+
+	radius := 0.0
+	airResistance := 0.0
+	gravity := 0.0
+	height := 0.0
+
+	switch planet {
+	case "Me":
+		radius = core.RadiusPlanetMercury
+		airResistance = core.AirResistanceMercury
+		gravity = core.SurfaceGravityMercury
+		height = core.ScaleHeightMercury
+	case "Ve":
+		radius = core.RadiusPlanetVenus
+		airResistance = core.AirResistanceVenus
+		gravity = core.SurfaceGravityVenus
+		height = core.ScaleHeightVenus
+	case "Ea":
+		radius = core.RadiusPlanetEarth
+		airResistance = core.AirResistanceEarth
+		gravity = core.SurfaceGravityEarth
+		height = core.ScaleHeightEarth
+	case "Mo":
+		radius = core.RadiusPlanetMoon
+		airResistance = core.AirResistanceMoon
+		gravity = core.SurfaceGravityMoon
+		height = core.ScaleHeightMoon
+	case "Ma":
+		radius = core.RadiusPlanetMars
+		airResistance = core.AirResistanceMars
+		gravity = core.SurfaceGravityMars
+		height = core.ScaleHeightMars
+	case "Ju":
+		radius = core.RadiusPlanetJupiter
+		airResistance = core.AirResistanceJupiter
+		gravity = core.SurfaceGravityJupiter
+		height = core.ScaleHeightJupiter
+	case "Sa":
+		radius = core.RadiusPlanetSaturn
+		airResistance = core.AirResistanceSaturn
+		gravity = core.SurfaceGravitySaturn
+		height = core.ScaleHeightSaturn
+	case "Ur":
+		radius = core.RadiusPlanetUranus
+		airResistance = core.AirResistanceUranus
+		gravity = core.SurfaceGravityUranus
+		height = core.ScaleHeightUranus
+	case "Ne":
+		radius = core.RadiusPlanetNeptune
+		airResistance = core.AirResistanceNeptune
+		gravity = core.SurfaceGravityNeptune
+		height = core.ScaleHeightNeptune
+	case "Sp":
+		radius = core.RadiusSpace
+		airResistance = core.AirResistanceSpace
+		gravity = core.SurfaceGravitySpace
+		height = core.ScaleHeightSpace
+	default:
+		fmt.Printf("👽 %s[UNKNOWN SPACE]%s Wait, what?! '%s' is not on our star map! Did we discover a new planet? Reset to earth!\n", red, bold, planet)
+		radius = core.RadiusPlanetEarth
+		airResistance = core.AirResistanceEarth
+		gravity = core.SurfaceGravityEarth
+		height = core.ScaleHeightEarth
+	}
+
+	distance := math.Sqrt(float64(targetX*targetX) + float64(targetY*targetY) + float64(targetZ*targetZ))
+
+	totalMass := firstRocket.BodyMass + firstRocket.Fuel
+	minBurnToLift := (totalMass * gravity) / 1500.0
+	distanceBonus := math.Log(distance/100.0+1) * 8.0
+	maximumBurnRate := minBurnToLift + distanceBonus
+
+	if maximumBurnRate > 150.0 {
+		maximumBurnRate = 150.0
+	}
+
+	err = transferPlanetCharacteristics(radius, airResistance, gravity, height, simulationTools.Writer)
 
 	_, err = fmt.Fprintf(printerTools.Writer, "CHARACTERISTICS|%v|%v|%v|%v\n", generations, targetX, targetY, targetZ)
 	if err != nil {
@@ -433,8 +526,15 @@ func main() {
 		fmt.Printf("😡 %s[NETWORK DISASTER]%s Couldn't stream target locked coordinates to Python engine: %v\n", red, reset, err)
 		return
 	}
+	visualizationTools.Writer.Flush()
 
-	rocketPopulation, err := startFirstAlgorithm(geneticTools.Reader, geneticTools.Writer, firstRocket, populationSize, maximumBurnRate)
+	_, err = fmt.Fprintf(simulationTools.Writer, "COMMAND2\n%v|%v|%v|%v\n", radius, airResistance, gravity, height)
+	if err != nil {
+		fmt.Printf("🤯 %s[PHYSICS BREAKDOWN]%s Gravity engine refused to accept planet metrics! Matrix is melting: %v\n", red, bold, err)
+	}
+	simulationTools.Writer.Flush()
+
+	rocketPopulation, err := startFirstAlgorithm(geneticTools.Reader, geneticTools.Writer, firstRocket, populationSize, generations, distance, maximumBurnRate, gravity)
 	if err != nil {
 		fmt.Printf("😰 %s[ALGORITHM FAILURE]%s Core engine broke on initial DNA sequence generation: %v\n", red, reset, err)
 	}
@@ -446,7 +546,7 @@ func main() {
 		fmt.Printf("\n⏳ %s[PROCESSING]%s Running natural selection loops: Gen %s%d/%d%s...\n",
 			cyan, reset, purple, countGenerations+1, generations, reset)
 
-		medianNextFitness, bestRockets2, err := startCalculation(simulationTools.Reader, simulationTools.Writer, targetX, targetY, targetZ, populationSize, rocketPopulation)
+		medianNextFitness, bestRockets, err := startCalculation(simulationTools.Reader, simulationTools.Writer, targetX, targetY, targetZ, populationSize, rocketPopulation)
 		if countGenerations == 0 {
 			initialMedian := medianNextFitness
 			adaptiveThreshold = math.Max(80.0, initialMedian*0.005)
@@ -462,7 +562,7 @@ func main() {
 		printerTools.Writer.Flush()
 
 		var bestRocket core.Rocket
-		for id, rocket := range bestRockets2 {
+		for id, rocket := range bestRockets {
 			if id == 0 || rocket.Fitness < bestRocket.Fitness {
 				bestRocket = rocket
 			}
@@ -480,7 +580,7 @@ func main() {
 			if rocket.Fitness <= adaptiveThreshold && rocket.Y > 5 {
 				_, err = fmt.Fprintf(printerTools.Writer, "CHAMPION|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", rocket.PitchDegree, rocket.YawDegree, rocket.Fuel, rocket.BurnRate, rocket.BodyMass, rocket.X, rocket.Y, rocket.Z, rocket.Fitness)
 				if err != nil {
-					fmt.Printf("🤦 %s[VICTORY BLUNDER]%s You won't believe it! We literally hit the target, but the printer choked on the final applause: %v\n", red, bold, err)
+					fmt.Printf("🤦 %s[VICTORY BLUNDER]%s You won't believe it! We literally hit the target, but the printer died on the final applause: %v\n", red, bold, err)
 					return
 				}
 				printerTools.Writer.Flush()
@@ -521,7 +621,8 @@ func main() {
 			fmt.Printf("❌ %s[CRITICAL PIPELINE SYNC]%s Python framework locked up on Gen %d: %v\n", red, reset, countGenerations+1, err)
 			return
 		}
-		rocketPopulation, err = startAlgorithm(geneticTools.Reader, geneticTools.Writer, bestRockets2, populationSize, countGenerations+1, medianHistory)
+
+		rocketPopulation, err = startAlgorithm(geneticTools.Reader, geneticTools.Writer, bestRockets, populationSize, countGenerations+1, medianHistory)
 		if err != nil {
 			fmt.Printf("😰 %s[ALGORITHM FAILURE]%s DNA crossover error occurred on Gen %d: %v\n", red, reset, countGenerations+1, err)
 		}
