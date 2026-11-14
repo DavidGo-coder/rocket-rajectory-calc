@@ -1,103 +1,117 @@
-# 🪐 Rocket Distributed Genetic Optimization Cluster (v3.0.0)
+# 🪐 Rocket Distributed Genetic Optimization Cluster (v3.1.0)
 
-A high-performance, concurrent, distributed evolutionary simulation complex designed to optimize rocket launch parameters. The ecosystem is built on top of a multi-threaded Go orchestration engine and an asynchronous Python (Pygame + Rich) graphical client, communicating seamlessly over serialized real-time TCP sockets via local port `8800`.
+A high-performance, concurrent, distributed evolutionary simulation complex designed to optimize **two-stage rocket** launch parameters in 3D space. Built on a multi-threaded Go orchestration cluster and an asynchronous Python (`Pygame` + `Rich`) mission control client, communicating over real-time TCP sockets via port `8800`.
+
+---
+
+## ✨ What's New in v3.1.0
+
+* **🚀 Two-Stage Rocket Architecture:** Replaced single-tank propulsion with independent Stage 1 & Stage 2 fuel reservoirs (`FirstFuel`, `SecondFuel`) and burn rates (`FirstBurnRate`, `SecondBurnRate`).
+* **💥 Dynamic Stage Separation:** Once Stage 1 fuel is depleted, the simulation dynamically sheds the dry mass of the first stage booster (`60%` of body mass weighted by fuel ratio) mid-flight.
+* **🌌 Full Solar System & Deep Space Registry:** Expanded from 4 bodies to **10 celestial environments** (`Me`, `Ve`, `Ea`, `Mo`, `Ma`, `Ju`, `Sa`, `Ur`, `Ne`, `Sp`) using individual surface gravity, planetary radius, base air resistance, and atmospheric scale height constants.
+* **📡 Upgraded 13-Parameter Telemetry Protocol:** Expanded network serialization packets to stream full two-stage specs alongside 3D coordinates and compressed trajectory paths.
+* **🎛️ Revamped Mission Control GUI:** Added live configuration fields for both stages and real-time leader/champion telemetry cards.
 
 ---
 
 ## 🏗️ Distributed Cluster Topology
 
-The system enforces strict separation of concerns via decentralized logical layouts. Instead of demanding five separate standalone programs, the architecture is elegantly compressed into **3 independent running processes**, where the single Python client dynamically masquerades as **3 distinctive network profiles** by spawning separate background execution threads.
+The ecosystem enforces strict separation of concerns across **4 independent processes**. The Python client masquerades as **3 distinctive network identities** by spawning concurrent daemon threads:
 
 ```text
-     [  visualize.py  ] (Python Client: GUI, Real-Time Logging, Config Injection)
+     [  visualize.py  ] (Python Client: 3D Radar, Fitness Chart, Config Injector)
         ├── Thread 1 (PARSER) ───> [   master   ] <───> [ genetic ] (Evolutionary GA Server)
         ├── Thread 2 (PRINTER) ──> (Orchestrator)
         └── Thread 3 (VISUAL) ───>       │
                                          └───> [ simulation ] (Concurrent Physics Engine)
 ```
 
-### 🛰️ Core Network Nodes & Active Processes:
+### 🛰️ Core Network Nodes:
 
-1. **`master` (Go):** The central hub and cluster network router. Manages frame-rate pacing sequences (`waitSlowPython`), orchestrates multi-node data transmission phases, handles socket lifecycles, and broadcasts orderly shutdowns via the `FINISHWORKING` packet signal.
-2. **`simulation` (Go):** The heavy-computing parallel physics engine. Spawns isolated Go-routines for every individual specimen via `sync.WaitGroup`, integrating trajectories dynamically based on the properties of the selected celestial body.
-3. **`genetic` (Go):** The evolutionary calculation server. Maintains generation fitness history scoring, triggers gene crossovers/mutations, and forces emergency population diversification (shuffling a fresh random vector field) to shatter optimization stagnation.
-4. **`visualize.py` (Python):** A multi-role graphical powerhouse client that establishes connection handshakes with the orchestrator under **3 different structural identities**:
-   * **`I|AM|PARSER`** — The config injector thread. Extracts parameters out of the live GUI fields and flashes the raw data matrix across the tunnel once the launch button is pressed.
-   * **`I|AM|PRINTER`** — The logging thread. Intercepts generation medians to build live, responsive progress bars right in your shell window utilizing the `Rich` console library, finishing with the final optimized champion card.
-   * **`I|AM|VISUALIZATION`** — The 3D radar canvas thread. Pulls compressed arrays of flight trajectories and renders them on the Pygame interface with interactive mouse dragging for Pitch/Yaw and canvas zoom controls.
-
----
-
-## 🚀 Solar System Physics Framework
-
-The physics integration engine is decoupled from hardcoded Earth values. All celestial constants are isolated into a highly scalable `PlanetProps` structure array, fetched instantly with an O(1) lookup via a hash map:
-
-```go
-type PlanetProps struct {
-    Name             string
-    Gravity          float64 // Base surface gravitational acceleration (g0)
-    Radius           float64 // Volumetric mean planet radius (Re)
-    AirDensityCoeff  float64 // Atmospheric scaling multiplier coefficient
-}
-```
-
-### 🌌 Available Celestial Object Registry:
-*   **EARTH:** `Gravity: 9.81`, `Radius: 6371000.0`, `AirDensityCoeff: 1.0` (The baseline reference model)
-*   **MARS:** `Gravity: 3.71`, `Radius: 3389500.0`, `AirDensityCoeff: 0.01` (Thin, hyper-low-density atmosphere)
-*   **MOON:** `Gravity: 1.62`, `Radius: 1737400.0`, `AirDensityCoeff: 0.0` (Complete absolute vacuum environment)
-*   **VENUS:** `Gravity: 8.87`, `Radius: 6051800.0`, `AirDensityCoeff: 90.0` (Super-dense, high-pressure atmosphere)
-
-### 📈 Flight Dynamics Integration (Euler-Cromer Equations):
-*   **Inverse-Square Gravity Decay:** Gravitational pulling forces drop off dynamically along with altitude changes (y) relative to the planetary core:
-    \[g(y) = g_0 \cdot \left(\frac{R_E}{R_E + y}\right)^2\]
-*   **Exponential Drag Decay:** Aerodynamic drag drops off exponentially in higher atmospheric layers and scales directly with the chosen planetary density constant:
-    \[F_{\text{drag}} = \text{AirResistance} \cdot \text{planet.AirDensityCoeff} \cdot e^{-\frac{y}{8500}} \cdot v^2\]
-*   **Failed Launch Penalty (`FailedLaunchPenalty`):** Specimens that fail to clear a threshold altitude of **5.0 meters** are slapped with a heavy **+50,000 meter** penalty appended directly to their final miss metric (`Fitness`).
+1. **`master` (Go):** Central hub and cluster router. Manages frame-rate synchronization (`waitSlowPython`), routes generation payloads, maps planetary constants, and broadcasts `FINISHWORKING` shutdown signals.
+2. **`simulation` (Go):** Parallel physics engine. Spawns isolated goroutines for every specimen (`sync.WaitGroup`), integrating 3D trajectories at `dt = 0.01s` over a `300s` flight window.
+3. **`genetic` (Go):** Evolutionary calculation core. Performs weighted parent crossovers, adaptive mutations, parameter boundary validation (`ValidationRocket`), and emergency population diversification when median fitness stagnates.
+4. **`visualize.py` (Python):** Interactive mission control dashboard connecting under 3 handshakes:
+   * **`I|AM|PARSER`** — Extracts GUI config inputs, calculates initial engine efficiency, and injects the configuration matrix into `master`.
+   * **`I|AM|PRINTER`** — Streams generation medians to the terminal (`Rich` progress bars) and updates the live Leader/Champion telemetry card.
+   * **`I|AM|VISUALIZATION`** — Renders the interactive 3D trajectory radar (drag to rotate Pitch/Yaw, `+`/`-` to zoom) alongside the real-time median convergence graph.
 
 ---
 
-## 🏎️ Telemetry Data Layout (11-Parameter Packet)
+## 🚀 Two-Stage Physics & Celestial Framework
 
-Streaming pipelines between the physics module (`simulation`) and the cluster router (`master`) pass flat delimited string records using the `|` marker:
+### 🌌 Celestial Object Registry
+Planetary physics are defined via dedicated constants in `core` and selected in the GUI using 2-letter codes:
+
+| Code | Celestial Body | Surface Gravity (\(g_0\)) | Radius (\(R\)) | Air Resistance | Scale Height (\(H\)) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`Me`** | Mercury | `3.70 m/s²` | `2,439,700 m` | `0.0` | `1.0 m` (Vacuum) |
+| **`Ve`** | Venus | `8.87 m/s²` | `6,051,800 m` | `1.08` | `15,900 m` |
+| **`Ea`** | **Earth** *(Default)* | `9.81 m/s²` | `6,371,000 m` | `0.02` | `8,500 m` |
+| **`Mo`** | Moon | `1.62 m/s²` | `1,737,400 m` | `0.0` | `1.0 m` (Vacuum) |
+| **`Ma`** | Mars | `3.71 m/s²` | `3,389,500 m` | `0.00033` | `11,100 m` |
+| **`Ju`** | Jupiter | `24.79 m/s²` | `69,911,000 m` | `0.0026` | `27,000 m` |
+| **`Sa`** | Saturn | `10.44 m/s²` | `58,232,000 m` | `0.0031` | `59,500 m` |
+| **`Ur`** | Uranus | `8.87 m/s²` | `25,362,000 m` | `0.007` | `27,700 m` |
+| **`Ne`** | Neptune | `11.15 m/s²` | `24,622,000 m` | `0.0075` | `19,100 m` |
+| **`Sp`** | Deep Space | `0.00 m/s²` | `1e18 m` | `0.0` | `1.0 m` (Zero-G) |
+
+### 📈 Flight Dynamics & Staging Mechanics
+* **Two-Stage Propulsion & Jettison:** Stage 1 burns first (`FirstBurnRate * EngineEfficiency`). When `FirstFuel <= 0`, the booster separates, dropping `massFirstStage = (BodyMass * 0.6) * (FirstFuel / TotalFuel)`, and Stage 2 ignites immediately.
+* **Inverse-Square Gravity Decay:**
+  \[g(y) = g_0 \cdot \left(\frac{R}{R + y}\right)^2\]
+
+* **Exponential Atmospheric Drag:**
+  \[F_{\text{drag}} = C_{\text{air}} \cdot e^{-\frac{y}{H}} \cdot v^2\]
+
+* **Fitness & Fuel Efficiency Scoring:**
+  * Base score equals the minimum 3D Euclidean distance (`minDistToTarget`) achieved during flight.
+  * **Failed Launch Penalty:** Rockets failing to clear `5.0 m` altitude receive a `+50,000.0` penalty.
+  * **Fuel Conservation Bonus:** Rockets approaching the target receive a score reduction proportional to remaining unburned fuel (`remainingFuel * 2.0 * exp(-minDist / 500)`).
+
+---
+
+## 🏎️ Telemetry Data Layout (13-Parameter Packet)
+
+Data streaming between `simulation` and `master` uses pipe-delimited (`|`) ASCII packets:
 
 ```text
-Index:  [0]   [1]   [2]    [3]        [4]       [5]        [6]    [7]    [8]    [9]     [10]
-Fields: Pitch|Yaw  |Fuel  |BurnRate  |BodyMass |Efficiency|XPos  |YPos  |ZPos  |Fitness|TrajectoryCSV
+Index:  [0]   [1]  [2]    [3]     [4]    [5]    [6]      [7]        [8]  [9]  [10] [11]    [12]
+Fields: Pitch|Yaw |Fuel1 |Fuel2  |Burn1 |Burn2 |BodyMass|Efficiency|XPos|YPos|ZPos|Fitness|TrajectoryCSV
 ```
 
-The trailing `TrajectoryCSV` contains the packed vector path of the rocket flight profile coordinates (`x1,y1,z1;x2,y2,z2;...`), which the `master` routes directly to the Pygame radar thread for immediate drawing.
+* `TrajectoryCSV` contains sampled 3D coordinates (`x1,y1,z1;x2,y2,z2;...`) recorded every 50 simulation steps (`0.5s`) for rendering on the Pygame 3D radar.
 
 ---
 
 ## 🏁 Cluster Bootstrapping Sequence
 
-To guarantee that all socket tunnels establish handshakes smoothly without throwing abrupt `io.EOF` disconnect errors, you **must** launch your terminal processes inside VS Code in this exact sequence:
+To ensure all 5 TCP handshakes complete cleanly without socket timeouts, launch the modules in separate terminals in this exact order:
 
-### Step 1: Spin up the Network Orchestrator
-Open your first terminal layout and fire up the main координирующий hub server to begin listening for cluster nodes:
+### 1. Start the Network Orchestrator
 ```bash
 cd master
 go run .
 ```
 
-### Step 2: Attach the Heavy-Computing Physics Unit
-In your second terminal tab, spin up the parallelized calculation matrix engine:
+### 2. Start the Parallel Physics Engine
 ```bash
 cd simulation
 go run .
 ```
 
-### Step 3: Run the Evolutionary Genetic Core
-In a third shell terminal, bring up the DNA crossover and mutation server:
+### 3. Start the Genetic Algorithm Server
 ```bash
 cd genetic
 go run .
 ```
 
-### Step 4: Boot the Multi-Threaded Python Interface
-In your final terminal, trigger the script. It will spawn its background networking worker threads and attach to the orchestrator simultaneously as `PARSER`, `PRINTER`, and `VISUALIZATION`:
+### 4. Launch the Python Mission Control GUI
 ```bash
 python visualize.py
 ```
 
-**Igniting the Simulation:** Modify values inside the live input fields on the bottom panel of the Pygame UI, and hit the **🔥 INJECT CONFIG & IGNITE ENGINE** button. The cluster will spin up natural selection algorithms in a loop. Once it hits the targeted precision ceiling, the orchestrator triggers an automatic cluster-wide cleanup signal.
+### 🎮 Controls & Execution
+1. Enter your target 3D coordinates (`Target X/Y/Z`), planet code (e.g., `Ea`, `Ma`, `Sp`), population size, generations, and initial two-stage rocket parameters in the bottom-left panel.
+2. Click **🔥 INJECT CONFIG & IGNITE ENGINE** to start evolution.
+3. **3D Radar Controls:** Click and drag inside the top-left radar viewport to orbit the 3D camera; press `+` or `-` (when no text field is active) to zoom.

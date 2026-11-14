@@ -63,8 +63,8 @@ median_history = []
 
 # ТТХ лучшей ракеты на панели GUI
 champion_stats = {
-    "Pitch": "0.00", "Yaw": "0.00", "Fuel": "0.00",
-    "BurnRate": "0.00", "Mass": "0.00", "MissDistance": "N/A",
+    "Pitch": "0.00", "Yaw": "0.00", "Fuel1": "0.00", "Fuel2": "0.00",
+    "Burn1": "0.00", "Burn2": "0.00", "Mass": "0.00", "MissDistance": "N/A",
     "IsFinal": False
 }
 
@@ -72,8 +72,8 @@ champion_stats = {
 input_fields = {
     "Planet": "Ea", "Target X": "5000", "Target Y": "30000", "Target Z": "15000",
     "PopSize": "100", "Gens": "30", "Pitch": "55.0",
-    "Yaw": "35.0", "Fuel": "30.0", "BurnRate": "5.0",
-    "BodyMass": "15.0"
+    "Yaw": "35.0", "Fuel 1": "20.0", "Fuel 2": "10.0",
+    "Burn 1": "5.0", "Burn 2": "3.0", "BodyMass": "15.0"
 }
 active_field = None
 field_rects = {}
@@ -203,21 +203,26 @@ def printer_worker():
                 with data_lock:
                     champion_stats["Pitch"] = f"{float(parts[1]):.2f}°"
                     champion_stats["Yaw"] = f"{float(parts[2]):.2f}°"
-                    champion_stats["Fuel"] = f"{float(parts[3]):.1f} kg"
-                    champion_stats["BurnRate"] = f"{float(parts[4]):.1f} kg/s"
-                    champion_stats["Mass"] = f"{float(parts[5]):.1f} kg"
-                    champion_stats["MissDistance"] = f"{float(parts[9]):.2f} m"
+                    champion_stats["Fuel1"] = f"{float(parts[3]):.1f} kg"
+                    champion_stats["Fuel2"] = f"{float(parts[4]):.1f} kg"
+                    champion_stats["Burn1"] = f"{float(parts[5]):.1f} kg/s"
+                    champion_stats["Burn2"] = f"{float(parts[6]):.1f} kg/s"
+                    champion_stats["Mass"] = f"{float(parts[7]):.1f} kg"
+                    champion_stats["MissDistance"] = f"{float(parts[11]):.2f} m"
                     champion_stats["IsFinal"] = False
             elif parts[0] == "CHAMPION":
                 with data_lock:
                     champion_stats["Pitch"] = f"{float(parts[1]):.2f}°"
                     champion_stats["Yaw"] = f"{float(parts[2]):.2f}°"
-                    champion_stats["Fuel"] = f"{float(parts[3]):.1f} kg"
-                    champion_stats["BurnRate"] = f"{float(parts[4]):.1f} kg/s"
-                    champion_stats["Mass"] = f"{float(parts[5]):.1f} kg"
-                    champion_stats["MissDistance"] = f"{float(parts[9]):.2f} m"
+                    champion_stats["Fuel1"] = f"{float(parts[3]):.1f} kg"
+                    champion_stats["Fuel2"] = f"{float(parts[4]):.1f} kg"
+                    champion_stats["Burn1"] = f"{float(parts[5]):.1f} kg/s"
+                    champion_stats["Burn2"] = f"{float(parts[6]):.1f} kg/s"
+                    champion_stats["Mass"] = f"{float(parts[7]):.1f} kg"
+                    champion_stats["MissDistance"] = f"{float(parts[11]):.2f} m"
                     champion_stats["IsFinal"] = True
                 printer_active = False
+
     except Exception as e: 
         console.print(f"[red][PRINTER ERROR][/red] {e}")
     finally: 
@@ -313,30 +318,32 @@ while system_running:
                         if tgt_y < 0 or pop_size <= 0 or gens_count <= 0:
                             raise ValueError("Height, size, and generations must be positive!")
 
-                        # 2. Считываем ТТХ ракеты (float)
+                        # 2. Считываем ТТХ двухступенчатой ракеты (float)
                         pitch_val = float(input_fields["Pitch"])
                         yaw_val = float(input_fields["Yaw"])
-                        fuel_val = float(input_fields["Fuel"])
-                        burn_val = float(input_fields["BurnRate"])
+                        fuel1_val = float(input_fields["Fuel 1"])
+                        fuel2_val = float(input_fields["Fuel 2"])
+                        burn1_val = float(input_fields["Burn 1"])
+                        burn2_val = float(input_fields["Burn 2"])
                         mass_val = float(input_fields["BodyMass"])
                         
-                        if fuel_val < 0 or burn_val <= 0 or mass_val <= 0:
-                            raise ValueError("Mass, fuel, and rate must be positive!")
+                        if fuel1_val < 0 or fuel2_val < 0 or burn1_val <= 0 or burn2_val <= 0 or mass_val <= 0:
+                            raise ValueError("Mass, fuel, and burn rates must be positive!")
 
                         # --- ДИНАМИЧЕСКИЙ РАСЧЕТ ЭФФЕКТИВНОСТИ ДВИГАТЕЛЯ ---
                         gravity_map = {"Me": 3.70, "Ve": 8.87, "Ea": 9.81, "Mo": 1.62, "Ma": 3.71, "Ju": 24.79, "Sa": 10.44, "Ur": 8.87, "Ne": 11.15}
                         g_current = gravity_map.get(planet_val, 9.81)
                         
-                        # Коэффициент 1.5 для уверенного отрыва ракеты вверх
-                        calculated_eff = ((mass_val + fuel_val) * g_current / burn_val) * 1.5
+                        # Считаем по полной стартовой массе (корпус + оба бака) и расходу 1-й ступени
+                        total_mass = mass_val + fuel1_val + fuel2_val
+                        calculated_eff = (total_mass * g_current / burn1_val) * 1.5
                         
-                        # Рамки core-ограничений (от 500 до 2500, как в core)
                         if calculated_eff < 500.0: calculated_eff = 500.0
                         if calculated_eff > 2500.0: calculated_eff = 2500.0
 
-                        # Строгое формирование пакета палок для Go-сервера
+                        # Строгое формирование пакета из 8 параметров для Go-сервера
                         line1 = f"{planet_val}|{tgt_x}|{tgt_y}|{tgt_z}\n"
-                        line2 = f"{pitch_val}|{yaw_val}|{fuel_val}|{burn_val}|{mass_val}|{calculated_eff:.2f}\n"
+                        line2 = f"{pitch_val}|{yaw_val}|{fuel1_val}|{fuel2_val}|{burn1_val}|{burn2_val}|{mass_val}|{calculated_eff:.2f}\n"
                         line3 = f"{pop_size}|{gens_count}\n"
                         
                         injection_data = line1 + line2 + line3
@@ -345,6 +352,7 @@ while system_running:
                         
                     except ValueError as e:
                         status_message = f"INPUT ERROR: {str(e) if 'must' in str(e) else 'Enter valid numbers only!'}"
+
 
                 # Проверяем клик в зоне 3D радара для старта вращения сцены
                 if my < TOP_PANEL_HEIGHT and mx < RADAR_WIDTH:
@@ -539,14 +547,16 @@ while system_running:
         ("Miss Distance:", cur_champion["MissDistance"], (255, 100, 100) if not cur_champion["IsFinal"] else CHAMP_COLOR),
         ("Launch Pitch :", cur_champion["Pitch"], TEXT_COLOR),
         ("Launch Yaw   :", cur_champion["Yaw"], TEXT_COLOR),
-        ("Fuel Weight  :", cur_champion["Fuel"], LINE_COLOR),
-        ("Fuel BurnRate:", cur_champion["BurnRate"], LINE_COLOR),
+        ("Stage 1 Fuel :", cur_champion["Fuel1"], LINE_COLOR),
+        ("Stage 2 Fuel :", cur_champion["Fuel2"], LINE_COLOR),
+        ("Stage 1 Burn :", cur_champion["Burn1"], LINE_COLOR),
+        ("Stage 2 Burn :", cur_champion["Burn2"], LINE_COLOR),
         ("Body Mass    :", cur_champion["Mass"], TEXT_COLOR),
     ]
     
     for i, (label, val, val_color) in enumerate(metrics):
-        screen.blit(font.render(label, True, TEXT_COLOR), (card_rect.x + 15, card_rect.y + 15 + (i * 24)))
-        screen.blit(font.render(val, True, val_color), (card_rect.x + 160, card_rect.y + 15 + (i * 24)))
+        screen.blit(font.render(label, True, TEXT_COLOR), (card_rect.x + 15, card_rect.y + 12 + (i * 20)))
+        screen.blit(font.render(val, True, val_color), (card_rect.x + 160, card_rect.y + 12 + (i * 20)))
         
     pygame.display.flip()
     clock.tick(30)

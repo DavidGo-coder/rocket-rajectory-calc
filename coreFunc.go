@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net"
 	"strconv"
 	"strings"
@@ -60,19 +61,29 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 
 	maxEfficiency := baseMaxEfficiency + efficiencyBonus
 
-	totalMass := rocket.BodyMass + rocket.Fuel
 	baseEfficiency := 1500.0
-	minBurnToStart := (totalMass * gravity) / baseEfficiency
-
 	flyAbilityCoefficient := 1.5
 	distanceBonus := math.Log(distance/100.0+1) * 8.0
 
-	maximumBurnRate := (minBurnToStart * flyAbilityCoefficient) + distanceBonus
+	totalMass := rocket.BodyMass + rocket.FirstFuel + rocket.SecondFuel
+
+	firstMinBurnToStart := (totalMass * gravity) / baseEfficiency
+
+	firstMaximumBurnRate := (firstMinBurnToStart * flyAbilityCoefficient) + distanceBonus
+
+	secondMinBurnToStart := (totalMass * gravity) / baseEfficiency
+
+	secondMaximumBurnRate := (secondMinBurnToStart * flyAbilityCoefficient) + distanceBonus
 
 	if gravity == 0.0 {
-		maximumBurnRate = rocket.Fuel
-		if maximumBurnRate < distanceBonus {
-			maximumBurnRate = distanceBonus
+		firstMaximumBurnRate = rocket.FirstFuel
+		if firstMaximumBurnRate < distanceBonus {
+			firstMaximumBurnRate = distanceBonus
+		}
+
+		secondMaximumBurnRate = rocket.SecondFuel
+		if secondMaximumBurnRate < distanceBonus {
+			secondMaximumBurnRate = distanceBonus
 		}
 
 		if rocket.PitchDegree <= 1 {
@@ -102,11 +113,16 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 		}
 	}
 
-	if rocket.Fuel < 5.0 {
-		rocket.Fuel = 5.0
+	if rocket.FirstFuel < 5.0 {
+		rocket.FirstFuel = 5.0
 	}
-	if rocket.Fuel > rocket.BodyMass*10.0 {
-		rocket.Fuel = rocket.BodyMass * 10.0
+	if rocket.SecondFuel < 5.0 {
+		rocket.SecondFuel = 5.0
+	}
+	if rocket.FirstFuel+rocket.SecondFuel > rocket.BodyMass*10.0 {
+		coefficientRotation := rand.Float64()
+		rocket.FirstFuel = coefficientRotation * rocket.BodyMass * 10.0
+		rocket.SecondFuel = (1 - coefficientRotation) * rocket.BodyMass * 10.0
 	}
 	if rocket.EngineEfficiency < 500.0 {
 		rocket.EngineEfficiency = 500.0
@@ -114,18 +130,24 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 	if rocket.EngineEfficiency > maxEfficiency {
 		rocket.EngineEfficiency = maxEfficiency
 	}
-	if gravity > 0 && rocket.EngineEfficiency*rocket.BurnRate < (rocket.BodyMass+rocket.Fuel)*gravity {
-		rocket.BurnRate = (rocket.BodyMass + rocket.Fuel) * gravity * 1.3 / rocket.EngineEfficiency
+	if gravity > 0 && rocket.EngineEfficiency*rocket.FirstBurnRate < (rocket.BodyMass+rocket.FirstFuel)*gravity {
+		rocket.FirstBurnRate = (rocket.BodyMass + rocket.FirstFuel) * gravity * 1.3 / rocket.EngineEfficiency
 	}
-	if rocket.BurnRate > maximumBurnRate {
-		rocket.BurnRate = maximumBurnRate
+	if gravity > 0 && rocket.EngineEfficiency*rocket.SecondBurnRate < (rocket.BodyMass+rocket.SecondFuel)*gravity {
+		rocket.SecondBurnRate = (rocket.BodyMass + rocket.SecondFuel) * gravity * 1.3 / rocket.EngineEfficiency
+	}
+	if rocket.FirstBurnRate > firstMaximumBurnRate {
+		rocket.FirstBurnRate = firstMaximumBurnRate
+	}
+	if rocket.SecondBurnRate > secondMaximumBurnRate {
+		rocket.SecondBurnRate = secondMaximumBurnRate
 	}
 
-	rocket = Rocket{PitchDegree: rocket.PitchDegree, YawDegree: rocket.YawDegree, Fuel: rocket.Fuel, BurnRate: rocket.BurnRate, BodyMass: rocket.BodyMass, EngineEfficiency: rocket.EngineEfficiency}
+	rocket = Rocket{PitchDegree: rocket.PitchDegree, YawDegree: rocket.YawDegree, FirstFuel: rocket.FirstFuel, SecondFuel: rocket.SecondFuel, FirstBurnRate: rocket.FirstBurnRate, SecondBurnRate: rocket.SecondBurnRate, BodyMass: rocket.BodyMass, EngineEfficiency: rocket.EngineEfficiency}
 	return rocket
 }
 
-func ParseRocketCharacteristics(rocketParameters []string) (Rocket, error) {
+func ParseRocket(rocketParameters []string) (Rocket, error) {
 	pitch, err := ParseFloat(rocketParameters, 0)
 	if err != nil {
 		return Rocket{}, err
@@ -136,32 +158,42 @@ func ParseRocketCharacteristics(rocketParameters []string) (Rocket, error) {
 		return Rocket{}, err
 	}
 
-	fuel, err := ParseFloat(rocketParameters, 2)
+	firstFuel, err := ParseFloat(rocketParameters, 2)
 	if err != nil {
 		return Rocket{}, err
 	}
 
-	burnRate, err := ParseFloat(rocketParameters, 3)
+	secondFuel, err := ParseFloat(rocketParameters, 3)
 	if err != nil {
 		return Rocket{}, err
 	}
 
-	bodyMass, err := ParseFloat(rocketParameters, 4)
+	firstBurnRate, err := ParseFloat(rocketParameters, 4)
 	if err != nil {
 		return Rocket{}, err
 	}
 
-	engineEfficiency, err := ParseFloat(rocketParameters, 5)
+	secondBurnRate, err := ParseFloat(rocketParameters, 5)
 	if err != nil {
 		return Rocket{}, err
 	}
 
-	rocket := Rocket{PitchDegree: pitch, YawDegree: yaw, Fuel: fuel, BurnRate: burnRate, BodyMass: bodyMass, EngineEfficiency: engineEfficiency}
+	bodyMass, err := ParseFloat(rocketParameters, 6)
+	if err != nil {
+		return Rocket{}, err
+	}
+
+	engineEfficiency, err := ParseFloat(rocketParameters, 7)
+	if err != nil {
+		return Rocket{}, err
+	}
+
+	rocket := Rocket{PitchDegree: pitch, YawDegree: yaw, FirstFuel: firstFuel, SecondFuel: secondFuel, FirstBurnRate: firstBurnRate, SecondBurnRate: secondBurnRate, BodyMass: bodyMass, EngineEfficiency: engineEfficiency}
 	return rocket, err
 }
 
-func ParseRocket(rocketParameters []string, distance, maximumBurnRate, gravity float64) (Rocket, error) {
-	rocket, err := ParseRocketCharacteristics(rocketParameters)
+func ParseAndValidateRocket(rocketParameters []string, distance, maximumBurnRate, gravity float64) (Rocket, error) {
+	rocket, err := ParseRocket(rocketParameters)
 	if err != nil {
 		return Rocket{}, err
 	}
@@ -179,7 +211,7 @@ func ParseNRocket(totalRocket int, connectionReader *bufio.Reader) ([]Rocket, er
 		if err != nil {
 			return rockets, err
 		}
-		rocket, err := ParseRocketCharacteristics(rocketParameters)
+		rocket, err := ParseRocket(rocketParameters)
 		if err != nil {
 			return rockets, err
 		}
@@ -198,7 +230,7 @@ func ParseNRocketValidated(totalRocket int, connectionReader *bufio.Reader, dist
 		if err != nil {
 			return rockets, err
 		}
-		rocket, err := ParseRocket(rocketParameters, distance, maximumBurnRate, gravity)
+		rocket, err := ParseAndValidateRocket(rocketParameters, distance, maximumBurnRate, gravity)
 		if err != nil {
 			return rockets, err
 		}

@@ -116,7 +116,7 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 	channelResultSimulation := make(chan ResultSimulation, populationSize)
 
 	for countSimulation := 0; countSimulation < populationSize; countSimulation++ {
-		go func(index int, fuel, pitchDegree, yawDegree, burnRate, engineEfficiency, bodyMass, timeSimulation, radius, airResistance, gravity, height float64) {
+		go func(index int, pitchDegree, yawDegree, firstFuel, secondFuel, firstBurnRate, secondBurnRate, bodyMass, engineEfficiency, radius, airResistance, gravity, height, timeSimulation float64) {
 			defer wg.Done()
 
 			pitchRadians := pitchDegree * math.Pi / 180.0
@@ -136,22 +136,51 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 
 			minDistToTarget := math.Sqrt(targetX*targetX + targetY*targetY + targetZ*targetZ)
 
+			totalFuel := firstFuel + secondFuel
+			massfirstStage := 0.0
+			if totalFuel > 0 {
+				massfirstStage = (bodyMass * 0.6) * (firstFuel / totalFuel)
+			}
+			firstStageDropped := false
+
 			for time < timeSimulation {
-				currentMass := bodyMass + fuel
+				// 1. Проверяем, пора ли отстыковать первую ступень
+				if firstFuel <= 0 && !firstStageDropped {
+					bodyMass -= massfirstStage
+					firstStageDropped = true
+				}
+
+				currentMass := bodyMass + firstFuel + secondFuel
 				if currentMass < 0.1 {
 					currentMass = 0.1
 				}
 
+				// 2. Выбираем активный двигатель (сначала 1-я ступень, потом 2-я)
 				var thrustForceX, thrustForceY, thrustForceZ float64
-				if fuel > 0 {
-					dynamicThrust := burnRate * engineEfficiency
+				if firstFuel > 0 {
+					dynamicThrust := firstBurnRate * engineEfficiency
+					fuelConsumed := firstBurnRate * core.OneMomentSimulation
 
-					fuelConsumed := burnRate * core.OneMomentSimulation
-					if fuelConsumed > fuel {
-						dynamicThrust = (fuel / core.OneMomentSimulation) * engineEfficiency
-						fuel = 0
+					if fuelConsumed > firstFuel {
+						dynamicThrust = (firstFuel / core.OneMomentSimulation) * engineEfficiency
+						firstFuel = 0
 					} else {
-						fuel -= fuelConsumed
+						firstFuel -= fuelConsumed
+					}
+
+					thrustForceX = dynamicThrust * math.Cos(pitchRadians) * math.Cos(yawRadians)
+					thrustForceZ = dynamicThrust * math.Cos(pitchRadians) * math.Sin(yawRadians)
+					thrustForceY = dynamicThrust * math.Sin(pitchRadians)
+
+				} else if secondFuel > 0 {
+					dynamicThrust := secondBurnRate * engineEfficiency
+					fuelConsumed := secondBurnRate * core.OneMomentSimulation
+
+					if fuelConsumed > secondFuel {
+						dynamicThrust = (secondFuel / core.OneMomentSimulation) * engineEfficiency
+						secondFuel = 0
+					} else {
+						secondFuel -= fuelConsumed
 					}
 
 					thrustForceX = dynamicThrust * math.Cos(pitchRadians) * math.Cos(yawRadians)
@@ -232,7 +261,8 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 				efficiencyScore += core.FailedLaunchPenalty
 			} else {
 				proximity := math.Exp(-minDistToTarget / 500.0)
-				efficiencyScore -= fuel * 2.0 * proximity
+				remainingFuel := firstFuel + secondFuel
+				efficiencyScore -= remainingFuel * 2.0 * proximity
 			}
 
 			channelResultSimulation <- ResultSimulation{
@@ -243,7 +273,7 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 				trajectoryCSV: strings.Join(trajectoryPoints, ";"),
 				resultIndex:   index,
 			}
-		}(countSimulation, rocketPopulation[countSimulation].Fuel, rocketPopulation[countSimulation].PitchDegree, rocketPopulation[countSimulation].YawDegree, rocketPopulation[countSimulation].BurnRate, rocketPopulation[countSimulation].EngineEfficiency, rocketPopulation[countSimulation].BodyMass, core.TimeSimulation, radius, airResistance, gravity, height)
+		}(countSimulation, rocketPopulation[countSimulation].PitchDegree, rocketPopulation[countSimulation].YawDegree, rocketPopulation[countSimulation].FirstFuel, rocketPopulation[countSimulation].SecondFuel, rocketPopulation[countSimulation].FirstBurnRate, rocketPopulation[countSimulation].SecondBurnRate, rocketPopulation[countSimulation].BodyMass, rocketPopulation[countSimulation].EngineEfficiency, radius, airResistance, gravity, height, core.TimeSimulation)
 	}
 	wg.Wait()
 	close(channelResultSimulation)
@@ -355,7 +385,7 @@ func main() {
 
 			for i := 0; i < len(bestRockets); i++ {
 				currentRocket := bestRockets[i]
-				_, err := fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", currentRocket.PitchDegree, currentRocket.YawDegree, currentRocket.Fuel, currentRocket.BurnRate, currentRocket.BodyMass, currentRocket.EngineEfficiency, currentRocket.X, currentRocket.Y, currentRocket.Z, currentRocket.Fitness, currentRocket.TrajectoryCSV)
+				_, err := fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", currentRocket.PitchDegree, currentRocket.YawDegree, currentRocket.FirstFuel, currentRocket.SecondFuel, currentRocket.FirstBurnRate, currentRocket.SecondBurnRate, currentRocket.BodyMass, currentRocket.EngineEfficiency, currentRocket.X, currentRocket.Y, currentRocket.Z, currentRocket.Fitness, currentRocket.TrajectoryCSV)
 				if err != nil {
 					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed to stream optimized rocket DNA payload back to server: %v\n", red, reset, err)
 					break

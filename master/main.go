@@ -29,59 +29,31 @@ const (
 )
 
 func parseAdvancedRocketCharaceristics(rocketParameters []string) (core.Rocket, error) {
-	pitch, err := core.ParseFloat(rocketParameters, 0)
+	rocket, err := core.ParseRocket(rocketParameters)
+
+	x, err := core.ParseFloat(rocketParameters, 8)
 	if err != nil {
 		return core.Rocket{}, err
 	}
 
-	yaw, err := core.ParseFloat(rocketParameters, 1)
+	y, err := core.ParseFloat(rocketParameters, 9)
 	if err != nil {
 		return core.Rocket{}, err
 	}
 
-	fuel, err := core.ParseFloat(rocketParameters, 2)
+	z, err := core.ParseFloat(rocketParameters, 10)
 	if err != nil {
 		return core.Rocket{}, err
 	}
 
-	burnRate, err := core.ParseFloat(rocketParameters, 3)
+	fitness, err := core.ParseFloat(rocketParameters, 11)
 	if err != nil {
 		return core.Rocket{}, err
 	}
 
-	bodyMass, err := core.ParseFloat(rocketParameters, 4)
-	if err != nil {
-		return core.Rocket{}, err
-	}
+	trajectoryCSV := rocketParameters[12]
 
-	engineEfficiency, err := core.ParseFloat(rocketParameters, 5)
-	if err != nil {
-		return core.Rocket{}, err
-	}
-
-	x, err := core.ParseFloat(rocketParameters, 6)
-	if err != nil {
-		return core.Rocket{}, err
-	}
-
-	y, err := core.ParseFloat(rocketParameters, 7)
-	if err != nil {
-		return core.Rocket{}, err
-	}
-
-	z, err := core.ParseFloat(rocketParameters, 8)
-	if err != nil {
-		return core.Rocket{}, err
-	}
-
-	fitness, err := core.ParseFloat(rocketParameters, 9)
-	if err != nil {
-		return core.Rocket{}, err
-	}
-
-	trajectoryCSV := rocketParameters[10]
-
-	rocket := core.Rocket{PitchDegree: pitch, YawDegree: yaw, Fuel: fuel, BurnRate: burnRate, BodyMass: bodyMass, EngineEfficiency: engineEfficiency, X: x, Y: y, Z: z, Fitness: fitness, TrajectoryCSV: trajectoryCSV}
+	rocket = core.Rocket{PitchDegree: rocket.PitchDegree, YawDegree: rocket.YawDegree, FirstFuel: rocket.FirstFuel, SecondFuel: rocket.SecondFuel, FirstBurnRate: rocket.FirstBurnRate, SecondBurnRate: rocket.SecondBurnRate, BodyMass: rocket.BodyMass, EngineEfficiency: rocket.EngineEfficiency, X: x, Y: y, Z: z, Fitness: fitness, TrajectoryCSV: trajectoryCSV}
 	return rocket, err
 }
 
@@ -149,7 +121,7 @@ func waitSlowPython(bufferedReader *bufio.Reader) error {
 	return err
 }
 
-func parseMedianLength(bufferedReader *bufio.Reader) (float64, int, error) {
+func parseMedianAndLength(bufferedReader *bufio.Reader) (float64, int, error) {
 	parameters, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
 		return 0, 0, err
@@ -182,14 +154,14 @@ func startCalculation(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer
 	bufferedWriter.Flush()
 
 	for i := 0; i < len(rocketPopulation); i++ {
-		_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v\n", rocketPopulation[i].PitchDegree, rocketPopulation[i].YawDegree, rocketPopulation[i].Fuel, rocketPopulation[i].BurnRate, rocketPopulation[i].BodyMass, rocketPopulation[i].EngineEfficiency)
+		_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v|%v|%v\n", rocketPopulation[i].PitchDegree, rocketPopulation[i].YawDegree, rocketPopulation[i].FirstFuel, rocketPopulation[i].SecondFuel, rocketPopulation[i].FirstBurnRate, rocketPopulation[i].SecondBurnRate, rocketPopulation[i].BodyMass, rocketPopulation[i].EngineEfficiency)
 		if err != nil {
 			return 0.0, []core.Rocket{}, err
 		}
 	}
 	bufferedWriter.Flush()
 
-	median, length, err := parseMedianLength(bufferedReader)
+	median, length, err := parseMedianAndLength(bufferedReader)
 	if err != nil {
 		return 0.0, []core.Rocket{}, err
 	}
@@ -230,7 +202,7 @@ func startFirstAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Wri
 	}
 	bufferedWriter.Flush()
 
-	_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v\n", firstRocket.PitchDegree, firstRocket.YawDegree, firstRocket.Fuel, firstRocket.BurnRate, firstRocket.BodyMass, firstRocket.EngineEfficiency)
+	_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v|%v|%v\n", firstRocket.PitchDegree, firstRocket.YawDegree, firstRocket.FirstFuel, firstRocket.SecondFuel, firstRocket.FirstBurnRate, firstRocket.SecondBurnRate, firstRocket.BodyMass, firstRocket.EngineEfficiency)
 	if err != nil {
 		return []core.Rocket{}, err
 	}
@@ -280,7 +252,7 @@ func startAlgorithm(bufferedReader *bufio.Reader, bufferedWriter *bufio.Writer, 
 	bufferedWriter.Flush()
 
 	for i := 0; i < len(bestRockets); i++ {
-		_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v\n", bestRockets[i].PitchDegree, bestRockets[i].YawDegree, bestRockets[i].Fuel, bestRockets[i].BurnRate, bestRockets[i].BodyMass, bestRockets[i].EngineEfficiency)
+		_, err = fmt.Fprintf(bufferedWriter, "%v|%v|%v|%v|%v|%v|%v|%v\n", bestRockets[i].PitchDegree, bestRockets[i].YawDegree, bestRockets[i].FirstFuel, bestRockets[i].SecondFuel, bestRockets[i].FirstBurnRate, bestRockets[i].SecondBurnRate, bestRockets[i].BodyMass, bestRockets[i].EngineEfficiency)
 		if err != nil {
 			return []core.Rocket{}, err
 		}
@@ -322,7 +294,7 @@ func readAllInput(bufferedReader *bufio.Reader) (planet string, targetX, targetY
 		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
 
-	firstRocket, err = core.ParseRocketCharacteristics(rocketParameters)
+	firstRocket, err = core.ParseRocket(rocketParameters)
 	if err != nil {
 		return planet, targetX, targetY, targetZ, populationSize, generations, firstRocket, err
 	}
@@ -503,7 +475,7 @@ func main() {
 
 	distance := math.Sqrt(float64(targetX*targetX) + float64(targetY*targetY) + float64(targetZ*targetZ))
 
-	totalMass := firstRocket.BodyMass + firstRocket.Fuel
+	totalMass := firstRocket.BodyMass + firstRocket.FirstFuel + firstRocket.SecondFuel
 	minBurnToLift := (totalMass * gravity) / 1500.0
 	distanceBonus := math.Log(distance/100.0+1) * 8.0
 	maximumBurnRate := minBurnToLift + distanceBonus
@@ -528,19 +500,13 @@ func main() {
 	}
 	visualizationTools.Writer.Flush()
 
-	_, err = fmt.Fprintf(simulationTools.Writer, "COMMAND2\n%v|%v|%v|%v\n", radius, airResistance, gravity, height)
-	if err != nil {
-		fmt.Printf("🤯 %s[PHYSICS BREAKDOWN]%s Gravity engine refused to accept planet metrics! Matrix is melting: %v\n", red, bold, err)
-	}
-	simulationTools.Writer.Flush()
-
 	rocketPopulation, err := startFirstAlgorithm(geneticTools.Reader, geneticTools.Writer, firstRocket, populationSize, generations, distance, maximumBurnRate, gravity)
 	if err != nil {
 		fmt.Printf("😰 %s[ALGORITHM FAILURE]%s Core engine broke on initial DNA sequence generation: %v\n", red, reset, err)
 	}
 
 	medianHistory := make([]float64, medianHisorySize)
-	adaptiveThreshold := 0.0
+	//adaptiveThreshold := 0.0
 
 	for countGenerations := 0; countGenerations < generations; countGenerations++ {
 		fmt.Printf("\n⏳ %s[PROCESSING]%s Running natural selection loops: Gen %s%d/%d%s...\n",
@@ -548,8 +514,8 @@ func main() {
 
 		medianNextFitness, bestRockets, err := startCalculation(simulationTools.Reader, simulationTools.Writer, targetX, targetY, targetZ, populationSize, rocketPopulation)
 		if countGenerations == 0 {
-			initialMedian := medianNextFitness
-			adaptiveThreshold = math.Max(80.0, initialMedian*0.005)
+			//initialMedian := medianNextFitness
+			//adaptiveThreshold = math.Max(80.0, initialMedian*0.005)
 		}
 
 		medianHistory[(countGenerations)%medianHisorySize] = medianNextFitness
@@ -577,30 +543,30 @@ func main() {
 			}
 			visualizationTools.Writer.Flush()
 
-			if rocket.Fitness <= adaptiveThreshold && rocket.Y > 5 {
-				_, err = fmt.Fprintf(printerTools.Writer, "CHAMPION|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", rocket.PitchDegree, rocket.YawDegree, rocket.Fuel, rocket.BurnRate, rocket.BodyMass, rocket.X, rocket.Y, rocket.Z, rocket.Fitness)
-				if err != nil {
-					fmt.Printf("🤦 %s[VICTORY BLUNDER]%s You won't believe it! We literally hit the target, but the printer died on the final applause: %v\n", red, bold, err)
-					return
-				}
-				printerTools.Writer.Flush()
-				fmt.Println("\n🎉🎉🎉 " + colorGreen + "══════════════════ OOOOH YEAH! WE HIT THE TARGET! ══════════════════" + reset + " 🎉🎉🎉")
-				fmt.Printf("🏆 %s[EUREKA!]%s Perfect trajectory optimized at Generation %s#%d%s!\n", colorGreen, reset, purple, countGenerations+1, reset)
-				fmt.Printf("📊 Champion Specs:\n")
-				fmt.Printf("   • Launch Angle :  %s%.2f°%s\n", cyan, rocket.PitchDegree, reset)
-				fmt.Printf("   • Fuel Load    :  %s%.2f kg%s\n", cyan, rocket.Fuel, reset)
-				fmt.Printf("   • Fuel Burn    :  %s%.2f kg/s%s\n", cyan, rocket.BurnRate, reset)
-				fmt.Printf("--------------------------------------------------\n")
-				fmt.Printf("📈 Flight Summary Matrix:\n")
-				fmt.Printf("   • Final X Pos  :  %s%.2f meters%s\n", colorGreen, rocket.X, reset)
-				fmt.Printf("   • Max Altitude :  %s%.2f meters%s\n", purple, rocket.Y, reset)
-				fmt.Printf("   • Target Miss  :  %s%.2f meters%s (Threshold Limit: %.2f)\n", yellow, rocket.Fitness, reset, adaptiveThreshold)
-				fmt.Println(colorGreen + "══════════════════════════════════════════════════════════" + reset)
-
-				fmt.Println("\n👋 [SYSTEM] Mission completed successfully. Initializing orderly power-down sequence...")
-				time.Sleep(1 * time.Second)
-				return
-			}
+			//if rocket.Fitness <= adaptiveThreshold && rocket.Y > 5 {
+			//	_, err = fmt.Fprintf(printerTools.Writer, "CHAMPION|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", rocket.PitchDegree, rocket.YawDegree, rocket.Fuel, rocket.BurnRate, rocket.BodyMass, rocket.X, rocket.Y, rocket.Z, rocket.Fitness)
+			//	if err != nil {
+			//		fmt.Printf("🤦 %s[VICTORY BLUNDER]%s You won't believe it! We literally hit the target, but the printer died on the final applause: %v\n", red, bold, err)
+			//		return
+			//	}
+			//	printerTools.Writer.Flush()
+			//	fmt.Println("\n🎉🎉🎉 " + colorGreen + "══════════════════ OOOOH YEAH! WE HIT THE TARGET! ══════════════════" + reset + " 🎉🎉🎉")
+			//	fmt.Printf("🏆 %s[EUREKA!]%s Perfect trajectory optimized at Generation %s#%d%s!\n", colorGreen, reset, purple, countGenerations+1, reset)
+			//	fmt.Printf("📊 Champion Specs:\n")
+			//	fmt.Printf("   • Launch Angle :  %s%.2f°%s\n", cyan, rocket.PitchDegree, reset)
+			//	fmt.Printf("   • Fuel Load    :  %s%.2f kg%s\n", cyan, rocket.Fuel, reset)
+			//	fmt.Printf("   • Fuel Burn    :  %s%.2f kg/s%s\n", cyan, rocket.BurnRate, reset)
+			//	fmt.Printf("--------------------------------------------------\n")
+			//	fmt.Printf("📈 Flight Summary Matrix:\n")
+			//	fmt.Printf("   • Final X Pos  :  %s%.2f meters%s\n", colorGreen, rocket.X, reset)
+			//	fmt.Printf("   • Max Altitude :  %s%.2f meters%s\n", purple, rocket.Y, reset)
+			//	fmt.Printf("   • Target Miss  :  %s%.2f meters%s (Threshold Limit: %.2f)\n", yellow, rocket.Fitness, reset, adaptiveThreshold)
+			//	fmt.Println(colorGreen + "══════════════════════════════════════════════════════════" + reset)
+			//
+			//	fmt.Println("\n👋 [SYSTEM] Mission completed successfully. Initializing orderly power-down sequence...")
+			//	time.Sleep(1 * time.Second)
+			//	return
+			//}
 		}
 
 		_, err = fmt.Fprintln(visualizationTools.Writer, "END_OF_GENERATION")
@@ -609,7 +575,7 @@ func main() {
 		}
 		visualizationTools.Writer.Flush()
 
-		_, err = fmt.Fprintf(printerTools.Writer, "GENERATION_CHAMPION|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", bestRocket.PitchDegree, bestRocket.YawDegree, bestRocket.Fuel, bestRocket.BurnRate, bestRocket.BodyMass, bestRocket.X, bestRocket.Y, bestRocket.Z, bestRocket.Fitness)
+		_, err = fmt.Fprintf(printerTools.Writer, "GENERATION_CHAMPION|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", bestRocket.PitchDegree, bestRocket.YawDegree, bestRocket.FirstFuel, bestRocket.SecondFuel, bestRocket.FirstBurnRate, bestRocket.SecondBurnRate, bestRocket.BodyMass, bestRocket.X, bestRocket.Y, bestRocket.Z, bestRocket.Fitness)
 		if err != nil {
 			fmt.Printf("🙄 %s[PRINTER SLACKING]%s The generation leader specs didn't go through. Whatever, Python will survive without it: %v\n", yellow, reset, err)
 			return

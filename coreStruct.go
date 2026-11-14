@@ -8,8 +8,10 @@ import (
 type Rocket struct {
 	PitchDegree      float64
 	YawDegree        float64
-	Fuel             float64
-	BurnRate         float64
+	FirstFuel        float64
+	SecondFuel       float64
+	FirstBurnRate    float64
+	SecondBurnRate   float64
 	BodyMass         float64
 	EngineEfficiency float64
 	Fitness          float64
