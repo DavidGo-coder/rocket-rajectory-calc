@@ -2,6 +2,8 @@ package core
 
 import (
 	"bufio"
+	"compress/flate"
+	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -10,18 +12,85 @@ import (
 	"strings"
 )
 
-func CreateTools(connection net.Conn, reader *bufio.Reader) ConnectionTools {
-	writer := bufio.NewWriter(connection)
-	connectionTools := ConnectionTools{Conn: connection, Reader: reader, Writer: writer}
-	return connectionTools
+func GlobalFlush(tools ConnectionTools) error {
+	if tools.Writer != nil {
+		err := tools.Writer.Flush()
+		if err != nil {
+			return err
+		}
+	}
+
+	if tools.Compressor != nil {
+		err := tools.Compressor.Flush()
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func CloseWriters(tools ConnectionTools) error {
+	if tools.Conn != nil {
+		if tools.Writer != nil {
+			err := GlobalFlush(tools)
+			if err != nil {
+				return err
+			}
+		}
+
+		if tools.Compressor != nil {
+			err := tools.Compressor.Close()
+			if err != nil {
+				return err
+			}
+		}
+
+		tools.Conn.Close()
+	}
+
+	return nil
+}
+
+func CreateTools(connection net.Conn, reader *bufio.Reader) (connectionTools ConnectionTools, err error) {
+	compressedWriter, err := flate.NewWriter(connection, 1)
+	if err != nil {
+		return connectionTools, err
+	}
+
+	bufferedWriter := bufio.NewWriter(compressedWriter)
+
+	compressedReader := flate.NewReader(reader)
+	bufferedReader := bufio.NewReader(compressedReader)
+
+	if tcpConn, okay := connection.(*net.TCPConn); okay {
+		_ = tcpConn.SetNoDelay(true)
+	}
+
+	connectionTools = ConnectionTools{Conn: connection, Reader: bufferedReader, Writer: bufferedWriter, Compressor: compressedWriter}
+	return connectionTools, nil
 }
 
 func ParseFloat(slice []string, position int) (float64, error) {
+	if position >= len(slice) {
+		return 0.0, fmt.Errorf("Index %v of range", position)
+	}
 	result, err := strconv.ParseFloat(strings.TrimSpace(slice[position]), 64)
 	if err != nil {
 		return 0.0, err
 	}
 	return result, err
+}
+
+func ParseInt(slice []string, position int) (int, error) {
+	if position >= len(slice) {
+		return 0, fmt.Errorf("index %v out of range", position)
+	}
+	result, err := strconv.ParseInt(strings.TrimSpace(slice[position]), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return int(result), err
 }
 
 func ReadInput(bufferedReader *bufio.Reader) (string, error) {
@@ -45,12 +114,16 @@ func ReadInputSliced(bufferedReader *bufio.Reader) ([]string, error) {
 	return splitedData, err
 }
 
-func ParseInt(slice []string, position int) (int, error) {
-	result, err := strconv.ParseInt(strings.TrimSpace(slice[position]), 10, 64)
-	if err != nil {
-		return 0, err
+func ReadInputCommaSliced(bufferedReader *bufio.Reader) ([]string, error) {
+	readedData, err := bufferedReader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return nil, err
 	}
-	return int(result), err
+	splitedData := strings.Split(readedData, ",")
+	if err == io.EOF && splitedData[0] != "" {
+		err = nil
+	}
+	return splitedData, err
 }
 
 func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
@@ -86,30 +159,24 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 			secondMaximumBurnRate = distanceBonus
 		}
 
-		if rocket.PitchDegree <= 1 {
-			rocket.PitchDegree = 1
+		rocket.PitchDegree = math.Mod(rocket.PitchDegree, 360)
+		if rocket.PitchDegree < 0 {
+			rocket.PitchDegree += 360
 		}
-		if rocket.PitchDegree >= 359 {
-			rocket.PitchDegree = math.Mod(rocket.PitchDegree, 360)
-		}
-		if rocket.YawDegree <= 1 {
-			rocket.YawDegree = 1
-		}
-		if rocket.YawDegree >= 359 {
-			rocket.YawDegree = math.Mod(rocket.YawDegree, 360)
+
+		rocket.YawDegree = math.Mod(rocket.YawDegree, 360)
+		if rocket.YawDegree < 0 {
+			rocket.YawDegree += 180
 		}
 	} else {
-		if rocket.PitchDegree <= 1 {
-			rocket.PitchDegree = 1
+		rocket.PitchDegree = math.Mod(rocket.PitchDegree, 180)
+		if rocket.PitchDegree < 0 {
+			rocket.PitchDegree += 360
 		}
-		if rocket.PitchDegree >= 179 {
-			rocket.PitchDegree = 179
-		}
-		if rocket.YawDegree <= 1 {
-			rocket.YawDegree = 1
-		}
-		if rocket.YawDegree >= 179 {
-			rocket.YawDegree = 179
+
+		rocket.YawDegree = math.Mod(rocket.YawDegree, 360)
+		if rocket.YawDegree < 0 {
+			rocket.YawDegree += 360
 		}
 	}
 
@@ -119,10 +186,10 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 	if rocket.SecondFuel < 5.0 {
 		rocket.SecondFuel = 5.0
 	}
-	if rocket.FirstFuel+rocket.SecondFuel > rocket.BodyMass*10.0 {
+	if rocket.FirstFuel+rocket.SecondFuel > rocket.BodyMass*16.0 {
 		coefficientRotation := rand.Float64()
-		rocket.FirstFuel = coefficientRotation * rocket.BodyMass * 10.0
-		rocket.SecondFuel = (1 - coefficientRotation) * rocket.BodyMass * 10.0
+		rocket.FirstFuel = coefficientRotation * rocket.BodyMass * 16.0
+		rocket.SecondFuel = (1 - coefficientRotation) * rocket.BodyMass * 16.0
 	}
 	if rocket.EngineEfficiency < 500.0 {
 		rocket.EngineEfficiency = 500.0
@@ -238,16 +305,4 @@ func ParseNRocketValidated(totalRocket int, connectionReader *bufio.Reader, dist
 	}
 
 	return rockets, nil
-}
-
-func ReadInputCommaSliced(bufferedReader *bufio.Reader) ([]string, error) {
-	readedData, err := bufferedReader.ReadString('\n')
-	if err != nil && err != io.EOF {
-		return nil, err
-	}
-	splitedData := strings.Split(readedData, ",")
-	if err == io.EOF && splitedData[0] != "" {
-		err = nil
-	}
-	return splitedData, err
 }

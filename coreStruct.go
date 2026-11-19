@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"compress/flate"
 	"net"
 )
 
@@ -20,9 +21,10 @@ type Rocket struct {
 }
 
 type ConnectionTools struct {
-	Conn   net.Conn
-	Reader *bufio.Reader
-	Writer *bufio.Writer
+	Conn       net.Conn
+	Reader     *bufio.Reader
+	Writer     *bufio.Writer
+	Compressor *flate.Writer
 }
 
 const (

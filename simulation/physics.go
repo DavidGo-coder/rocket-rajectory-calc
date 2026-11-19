@@ -144,7 +144,6 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 			firstStageDropped := false
 
 			for time < timeSimulation {
-				// 1. Проверяем, пора ли отстыковать первую ступень
 				if firstFuel <= 0 && !firstStageDropped {
 					bodyMass -= massfirstStage
 					firstStageDropped = true
@@ -155,7 +154,6 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 					currentMass = 0.1
 				}
 
-				// 2. Выбираем активный двигатель (сначала 1-я ступень, потом 2-я)
 				var thrustForceX, thrustForceY, thrustForceZ float64
 				if firstFuel > 0 {
 					dynamicThrust := firstBurnRate * engineEfficiency
@@ -322,23 +320,34 @@ func main() {
 	defer connection.Close()
 	fmt.Printf("✅ %s[CONNECTED]%s Successfully established TCP tunnel with server.\n", green, reset)
 
+	_, err = fmt.Fprintln(connection, "I|AM|PHYSICS")
+	if err != nil {
+		fmt.Printf("❌ %s[HANDSHAKE FAILED]%s Protocol verification message rejected by server: %v\n", red, reset, err)
+		return
+	}
+
 	reader := bufio.NewReader(connection)
-	tools := core.CreateTools(connection, reader)
+	tools, err := core.CreateTools(connection, reader)
+	if err != nil {
+		fmt.Printf("❌ %s[TOOLS ERROR]%s Failed to initialize connection tools: %v\n", red, reset, err)
+		return
+	}
 
 	defer func() {
-		if err := tools.Writer.Flush(); err != nil {
+		err := core.GlobalFlush(tools)
+		if err != nil {
 			fmt.Printf("❌ %s[IO ERROR]%s Failed to flush final data buffer to network: %v\n", red, reset, err)
 		} else {
 			fmt.Printf("✨ %s[SUCCESS]%s Data synchronization completed successfully. Connection closed cleanly.\n", green, reset)
 		}
 	}()
 
-	_, err = fmt.Fprintln(tools.Writer, "I|AM|PHYSICS")
+	err = core.GlobalFlush(tools)
 	if err != nil {
-		fmt.Printf("❌ %s[HANDSHAKE FAILED]%s Protocol verification message rejected by server: %v\n", red, reset, err)
+		fmt.Printf("❌ %s[IO ERROR]%s Failed to flush handshake data buffer to network: %v\n", red, reset, err)
 		return
 	}
-	tools.Writer.Flush()
+
 	fmt.Printf("🤝 %s[HANDSHAKE]%s Sent identity 'I|AM|PHYSICS' to remote server.\n", blue, reset)
 
 	radius := 0.0
@@ -381,7 +390,11 @@ func main() {
 			if err != nil {
 				fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed to send generational median score to server: %v\n", red, reset, err)
 			}
-			tools.Writer.Flush()
+			err = core.GlobalFlush(tools)
+			if err != nil {
+				fmt.Printf("❌ %s[IO ERROR]%s Failed to flush generation summary buffer to network: %v\n", red, reset, err)
+				return
+			}
 
 			for i := 0; i < len(bestRockets); i++ {
 				currentRocket := bestRockets[i]
@@ -391,7 +404,11 @@ func main() {
 					break
 				}
 			}
-			tools.Writer.Flush()
+			err = core.GlobalFlush(tools)
+			if err != nil {
+				fmt.Printf("❌ %s[IO ERROR]%s Failed to flush best rockets DNA payload to network: %v\n", red, reset, err)
+				return
+			}
 
 			fmt.Printf("📤 %s[TRANSMISSION]%s Successfully sent back median (%.2f) and %d best rocket DNA sets.\n",
 				green, reset, median, len(bestRockets))
