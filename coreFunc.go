@@ -12,6 +12,12 @@ import (
 	"strings"
 )
 
+func ApplyRandomMaterial(rocket *Rocket) {
+	material := AvailableMaterials[rand.IntN(len(AvailableMaterials))]
+	rocket.BodyMass = rocket.BodyMass * material.MassMultiplier
+	rocket.GravityLimit = material.MaxGravity
+}
+
 func GlobalFlush(tools ConnectionTools) error {
 	if tools.Writer != nil {
 		err := tools.Writer.Flush()
@@ -73,7 +79,7 @@ func CreateTools(connection net.Conn, reader *bufio.Reader) (connectionTools Con
 
 func ParseFloat(slice []string, position int) (float64, error) {
 	if position >= len(slice) {
-		return 0.0, fmt.Errorf("Index %v of range", position)
+		return 0.0, fmt.Errorf("index %v out of range", position)
 	}
 	result, err := strconv.ParseFloat(strings.TrimSpace(slice[position]), 64)
 	if err != nil {
@@ -94,39 +100,45 @@ func ParseInt(slice []string, position int) (int, error) {
 }
 
 func ReadInput(bufferedReader *bufio.Reader) (string, error) {
-	readedData, err := bufferedReader.ReadString('\n')
+	readData, err := bufferedReader.ReadString('\n')
 	if err != nil && err != io.EOF {
 		return "", err
 	}
-	readedData = strings.TrimSpace(readedData)
-	return readedData, err
+	readData = strings.TrimSpace(readData)
+	return readData, err
 }
 
 func ReadInputSliced(bufferedReader *bufio.Reader) ([]string, error) {
-	readedData, err := bufferedReader.ReadString('\n')
+	readData, err := bufferedReader.ReadString('\n')
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
-	splitedData := strings.Split(readedData, "|")
-	if err == io.EOF && splitedData[0] != "" {
+	splittedData := strings.Split(readData, "|")
+	if err == io.EOF && splittedData[0] != "" {
 		err = nil
 	}
-	return splitedData, err
+	return splittedData, err
 }
 
 func ReadInputCommaSliced(bufferedReader *bufio.Reader) ([]string, error) {
-	readedData, err := bufferedReader.ReadString('\n')
+	readData, err := bufferedReader.ReadString('\n')
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
-	splitedData := strings.Split(readedData, ",")
-	if err == io.EOF && splitedData[0] != "" {
+	splittedData := strings.Split(readData, ",")
+	if err == io.EOF && splittedData[0] != "" {
 		err = nil
 	}
-	return splitedData, err
+	return splittedData, err
 }
 
 func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
+	var maxFuel float64
+	if distance > 100000.0 {
+		maxFuel = 32.0
+	} else {
+		maxFuel = 16.0
+	}
 	baseMaxEfficiency := 2500.0
 
 	gravityRatio := gravity / 9.81
@@ -166,12 +178,12 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 
 		rocket.YawDegree = math.Mod(rocket.YawDegree, 360)
 		if rocket.YawDegree < 0 {
-			rocket.YawDegree += 180
+			rocket.YawDegree += 360
 		}
 	} else {
 		rocket.PitchDegree = math.Mod(rocket.PitchDegree, 180)
 		if rocket.PitchDegree < 0 {
-			rocket.PitchDegree += 360
+			rocket.PitchDegree += 180
 		}
 
 		rocket.YawDegree = math.Mod(rocket.YawDegree, 360)
@@ -186,10 +198,11 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 	if rocket.SecondFuel < 5.0 {
 		rocket.SecondFuel = 5.0
 	}
-	if rocket.FirstFuel+rocket.SecondFuel > rocket.BodyMass*16.0 {
-		coefficientRotation := rand.Float64()
-		rocket.FirstFuel = coefficientRotation * rocket.BodyMass * 16.0
-		rocket.SecondFuel = (1 - coefficientRotation) * rocket.BodyMass * 16.0
+	totalFuel := rocket.FirstFuel + rocket.SecondFuel
+	if totalFuel > rocket.BodyMass*maxFuel {
+		scale := (rocket.BodyMass * maxFuel) / totalFuel
+		rocket.FirstFuel *= scale
+		rocket.SecondFuel *= scale
 	}
 	if rocket.EngineEfficiency < 500.0 {
 		rocket.EngineEfficiency = 500.0
@@ -210,7 +223,18 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 		rocket.SecondBurnRate = secondMaximumBurnRate
 	}
 
-	rocket = Rocket{PitchDegree: rocket.PitchDegree, YawDegree: rocket.YawDegree, FirstFuel: rocket.FirstFuel, SecondFuel: rocket.SecondFuel, FirstBurnRate: rocket.FirstBurnRate, SecondBurnRate: rocket.SecondBurnRate, BodyMass: rocket.BodyMass, EngineEfficiency: rocket.EngineEfficiency}
+	if rocket.FirstBurnRate < 0.05 {
+		rocket.FirstBurnRate = 0.05
+	}
+	if rocket.SecondBurnRate < 0.05 {
+		rocket.SecondBurnRate = 0.05
+	}
+
+	if rocket.GravityLimit < 0 {
+		ApplyRandomMaterial(&rocket)
+	}
+
+	rocket = Rocket{PitchDegree: rocket.PitchDegree, YawDegree: rocket.YawDegree, FirstFuel: rocket.FirstFuel, SecondFuel: rocket.SecondFuel, FirstBurnRate: rocket.FirstBurnRate, SecondBurnRate: rocket.SecondBurnRate, BodyMass: rocket.BodyMass, EngineEfficiency: rocket.EngineEfficiency, Fitness: rocket.Fitness, X: rocket.X, Y: rocket.Y, Z: rocket.Z, TrajectoryCSV: rocket.TrajectoryCSV, GravityLimit: rocket.GravityLimit}
 	return rocket
 }
 
@@ -255,21 +279,19 @@ func ParseRocket(rocketParameters []string) (Rocket, error) {
 		return Rocket{}, err
 	}
 
-	rocket := Rocket{PitchDegree: pitch, YawDegree: yaw, FirstFuel: firstFuel, SecondFuel: secondFuel, FirstBurnRate: firstBurnRate, SecondBurnRate: secondBurnRate, BodyMass: bodyMass, EngineEfficiency: engineEfficiency}
-	return rocket, err
-}
-
-func ParseAndValidateRocket(rocketParameters []string, distance, maximumBurnRate, gravity float64) (Rocket, error) {
-	rocket, err := ParseRocket(rocketParameters)
+	gravityLimit, err := ParseFloat(rocketParameters, 8)
 	if err != nil {
 		return Rocket{}, err
 	}
 
-	rocket = ValidationRocket(rocket, distance, gravity)
-	return rocket, nil
+	rocket := Rocket{PitchDegree: pitch, YawDegree: yaw, FirstFuel: firstFuel, SecondFuel: secondFuel, FirstBurnRate: firstBurnRate, SecondBurnRate: secondBurnRate, BodyMass: bodyMass, EngineEfficiency: engineEfficiency, GravityLimit: gravityLimit}
+	return rocket, err
 }
 
 func ParseNRocket(totalRocket int, connectionReader *bufio.Reader) ([]Rocket, error) {
+	if totalRocket < 0 {
+		return []Rocket{}, fmt.Errorf("negative value of total Rocket: %v", totalRocket)
+	}
 	rockets := make([]Rocket, totalRocket)
 
 	for countRocket := 0; countRocket < totalRocket; countRocket++ {
@@ -279,25 +301,6 @@ func ParseNRocket(totalRocket int, connectionReader *bufio.Reader) ([]Rocket, er
 			return rockets, err
 		}
 		rocket, err := ParseRocket(rocketParameters)
-		if err != nil {
-			return rockets, err
-		}
-		rockets[countRocket] = rocket
-	}
-
-	return rockets, nil
-}
-
-func ParseNRocketValidated(totalRocket int, connectionReader *bufio.Reader, distance, maximumBurnRate, gravity float64) ([]Rocket, error) {
-	rockets := make([]Rocket, totalRocket)
-
-	for countRocket := 0; countRocket < totalRocket; countRocket++ {
-
-		rocketParameters, err := ReadInputSliced(connectionReader)
-		if err != nil {
-			return rockets, err
-		}
-		rocket, err := ParseAndValidateRocket(rocketParameters, distance, maximumBurnRate, gravity)
 		if err != nil {
 			return rockets, err
 		}

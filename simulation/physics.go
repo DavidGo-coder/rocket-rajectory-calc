@@ -22,29 +22,30 @@ const (
 	blue                  = "\x1b[34m"
 	cyan                  = "\x1b[36m"
 	bold                  = "\x1b[1m"
+	purple                = "\x1b[35m"
 )
 
 func readPlanetCharacteristics(bufferedReader *bufio.Reader) (float64, float64, float64, float64, error) {
-	listCharacerisics, err := core.ReadInputSliced(bufferedReader)
+	listCharacterisics, err := core.ReadInputSliced(bufferedReader)
 	if err != nil {
 		return 0.0, 0.0, 0.0, 0.0, err
 	}
 
-	radius, err := core.ParseFloat(listCharacerisics, 0)
+	radius, err := core.ParseFloat(listCharacterisics, 0)
 	if err != nil {
 		return 0.0, 0.0, 0.0, 0.0, err
 	}
-	airResistance, err := core.ParseFloat(listCharacerisics, 1)
-	if err != nil {
-		return 0.0, 0.0, 0.0, 0.0, err
-	}
-
-	gravity, err := core.ParseFloat(listCharacerisics, 2)
+	airResistance, err := core.ParseFloat(listCharacterisics, 1)
 	if err != nil {
 		return 0.0, 0.0, 0.0, 0.0, err
 	}
 
-	height, err := core.ParseFloat(listCharacerisics, 3)
+	gravity, err := core.ParseFloat(listCharacterisics, 2)
+	if err != nil {
+		return 0.0, 0.0, 0.0, 0.0, err
+	}
+
+	height, err := core.ParseFloat(listCharacterisics, 3)
 	if err != nil {
 		return 0.0, 0.0, 0.0, 0.0, err
 	}
@@ -52,28 +53,28 @@ func readPlanetCharacteristics(bufferedReader *bufio.Reader) (float64, float64, 
 	return radius, airResistance, gravity, height, nil
 }
 
-func readCalculationParameters(listCharacerisics []string) (int, int, int, int, int, error) {
-	targetX, err := core.ParseInt(listCharacerisics, 0)
+func readCalculationParameters(listCharacterisics []string) (int, int, int, int, int, error) {
+	targetX, err := core.ParseInt(listCharacterisics, 0)
 	if err != nil {
 		return 0, 0, 0, 0, 0, err
 	}
 
-	targetY, err := core.ParseInt(listCharacerisics, 1)
+	targetY, err := core.ParseInt(listCharacterisics, 1)
 	if err != nil {
 		return 0, 0, 0, 0, 0, err
 	}
 
-	targetZ, err := core.ParseInt(listCharacerisics, 2)
+	targetZ, err := core.ParseInt(listCharacterisics, 2)
 	if err != nil {
 		return 0, 0, 0, 0, 0, err
 	}
 
-	populationSize, err := core.ParseInt(listCharacerisics, 3)
+	populationSize, err := core.ParseInt(listCharacterisics, 3)
 	if err != nil {
 		return 0, 0, 0, 0, 0, err
 	}
 
-	length, err := core.ParseInt(listCharacerisics, 4)
+	length, err := core.ParseInt(listCharacterisics, 4)
 	if err != nil {
 		return 0, 0, 0, 0, 0, err
 	}
@@ -81,25 +82,20 @@ func readCalculationParameters(listCharacerisics []string) (int, int, int, int, 
 	return targetX, targetY, targetZ, populationSize, length, nil
 }
 
-func CalculationTrajectory(radius, airResistance, gravity, height float64, targetCoordinateX, targetCoordinateY, targetCoordinateZ, populationSize int, rocketPopulation []core.Rocket) ([]core.Rocket, float64) {
+func CalculationTrajectory(radius, airResistance, gravity, height float64, targetCoordinateX, targetCoordinateY, targetCoordinateZ, populationSize int, rocketPopulation []core.Rocket) (float64, []core.Rocket) {
 	if len(rocketPopulation) < populationSize {
 		populationSize = len(rocketPopulation)
 	}
 	if populationSize == 0 {
 		fmt.Println("⚠️  \x1b[33m[PHYSICS WARNING]\x1b[0m Empty population received for simulation. Skipping.")
-		return nil, 0.0
+		return 0.0, nil
+	} else if populationSize < 0 {
+		fmt.Println("⚠️  \x1b[33m[PHYSICS WARNING]\x1b[0m Negative population received for simulation. Skipping.")
+		return 0.0, nil
 	}
 
-	const (
-		colorReset  = "\x1b[0m"
-		colorCyan   = "\x1b[36m"
-		colorGreen  = "\x1b[32m"
-		colorYellow = "\x1b[33m"
-		colorPurple = "\x1b[35m"
-	)
-
 	fmt.Printf("🚀 %s[PHYSICS]%s Starting simulation for %s%d%s rockets targeting (%d, %d)...\n",
-		colorCyan, colorReset, colorPurple, populationSize, colorReset, targetCoordinateX, targetCoordinateY)
+		cyan, reset, purple, populationSize, reset, targetCoordinateX, targetCoordinateY)
 
 	var wg sync.WaitGroup
 	wg.Add(populationSize)
@@ -115,20 +111,44 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 
 	channelResultSimulation := make(chan ResultSimulation, populationSize)
 
-	for countSimulation := 0; countSimulation < populationSize; countSimulation++ {
-		go func(index int, pitchDegree, yawDegree, firstFuel, secondFuel, firstBurnRate, secondBurnRate, bodyMass, engineEfficiency, radius, airResistance, gravity, height, timeSimulation float64) {
+	for indexSimulation := 0; indexSimulation < populationSize; indexSimulation++ {
+		go func(index int, pitchDegree, yawDegree, firstFuel, secondFuel, firstBurnRate, secondBurnRate, bodyMass, engineEfficiency, gravityLimit, radius, airResistance, gravity, height float64) {
 			defer wg.Done()
+
+			timeFirstStage := 0.0
+			if firstBurnRate > 0 {
+				timeFirstStage = firstFuel / firstBurnRate
+			}
+
+			timeSecondStage := 0.0
+			if secondBurnRate > 0 {
+				timeSecondStage = secondFuel / secondBurnRate
+			}
+
+			totalBurnTime := timeFirstStage + timeSecondStage
+
+			addFlightTime := math.Max(60.0, totalBurnTime*0.5)
+
+			dynamicTimeSimulation := totalBurnTime + addFlightTime
+
+			if dynamicTimeSimulation < 100.0 {
+				dynamicTimeSimulation = 100.0
+			} else if dynamicTimeSimulation > 3600.0 {
+				dynamicTimeSimulation = 3600.0
+			}
+
+			if gravityLimit <= 0.0 {
+				gravityLimit = core.StructuralGThreshold
+			}
 
 			pitchRadians := pitchDegree * math.Pi / 180.0
 			yawRadians := yawDegree * math.Pi / 180.0
 
 			vx, vy, vz := 0.0, 0.0, 0.0
 			x, y, z := 0.0, 0.0, 0.0
-			time := 0.0
 			maxY := 0.0
 
 			var trajectoryPoints []string
-			stepCounter := 0
 
 			targetX := float64(targetCoordinateX)
 			targetY := float64(targetCoordinateY)
@@ -137,15 +157,29 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 			minDistToTarget := math.Sqrt(targetX*targetX + targetY*targetY + targetZ*targetZ)
 
 			totalFuel := firstFuel + secondFuel
-			massfirstStage := 0.0
+			massFirstStage := 0.0
 			if totalFuel > 0 {
-				massfirstStage = (bodyMass * 0.6) * (firstFuel / totalFuel)
+				massFirstStage = (bodyMass * 0.6) * (firstFuel / totalFuel)
 			}
-			firstStageDropped := false
 
-			for time < timeSimulation {
+			structuralFailure := false
+			maxGLoad := 0.0
+			firstStageDropped := false
+			rocketLifted := false
+			if gravity <= 0.0 || radius <= 0.0 || radius >= 1e15 {
+				rocketLifted = true
+			}
+
+			firstDynamicThrust := firstBurnRate * engineEfficiency
+			secondDynamicThrust := secondBurnRate * engineEfficiency
+
+			directX := math.Cos(pitchRadians) * math.Cos(yawRadians)
+			directY := math.Sin(pitchRadians)
+			directZ := math.Cos(pitchRadians) * math.Sin(yawRadians)
+
+			for stepTimeSimulation := 0; stepTimeSimulation < int(dynamicTimeSimulation/core.OneMomentSimulation); stepTimeSimulation++ {
 				if firstFuel <= 0 && !firstStageDropped {
-					bodyMass -= massfirstStage
+					bodyMass -= massFirstStage
 					firstStageDropped = true
 				}
 
@@ -154,51 +188,138 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 					currentMass = 0.1
 				}
 
+				v := math.Sqrt(vx*vx + vy*vy + vz*vz)
+				currentDragCoef := 0.0
+				if airResistance > 0 && height > 1.0 {
+					currentDragCoef = airResistance * math.Exp(-y/height)
+				}
+
 				var thrustForceX, thrustForceY, thrustForceZ float64
+				var currentThrustTotal float64
+				actualTurnAngle := 0.0
+
 				if firstFuel > 0 {
-					dynamicThrust := firstBurnRate * engineEfficiency
 					fuelConsumed := firstBurnRate * core.OneMomentSimulation
 
 					if fuelConsumed > firstFuel {
-						dynamicThrust = (firstFuel / core.OneMomentSimulation) * engineEfficiency
+						firstDynamicThrust = (firstFuel / core.OneMomentSimulation) * engineEfficiency
 						firstFuel = 0
 					} else {
 						firstFuel -= fuelConsumed
 					}
 
-					thrustForceX = dynamicThrust * math.Cos(pitchRadians) * math.Cos(yawRadians)
-					thrustForceZ = dynamicThrust * math.Cos(pitchRadians) * math.Sin(yawRadians)
-					thrustForceY = dynamicThrust * math.Sin(pitchRadians)
+					currentThrustTotal = firstDynamicThrust
+					thrustForceX = currentThrustTotal * directX
+					thrustForceY = currentThrustTotal * directY
+					thrustForceZ = currentThrustTotal * directZ
 
 				} else if secondFuel > 0 {
-					dynamicThrust := secondBurnRate * engineEfficiency
 					fuelConsumed := secondBurnRate * core.OneMomentSimulation
 
 					if fuelConsumed > secondFuel {
-						dynamicThrust = (secondFuel / core.OneMomentSimulation) * engineEfficiency
+						secondDynamicThrust = (secondFuel / core.OneMomentSimulation) * engineEfficiency
 						secondFuel = 0
 					} else {
 						secondFuel -= fuelConsumed
 					}
 
-					thrustForceX = dynamicThrust * math.Cos(pitchRadians) * math.Cos(yawRadians)
-					thrustForceZ = dynamicThrust * math.Cos(pitchRadians) * math.Sin(yawRadians)
-					thrustForceY = dynamicThrust * math.Sin(pitchRadians)
+					toTargetX := targetX - x
+					toTargetY := targetY - y
+					toTargetZ := targetZ - z
+					distToTarget := math.Sqrt(toTargetX*toTargetX + toTargetY*toTargetY + toTargetZ*toTargetZ)
+
+					if distToTarget > 0.001 {
+						desX := toTargetX / distToTarget
+						desY := toTargetY / distToTarget
+						desZ := toTargetZ / distToTarget
+
+						dot := directX*desX + directY*desY + directZ*desZ
+						if dot > 1.0 {
+							dot = 1.0
+						} else if dot < -1.0 {
+							dot = -1.0
+						}
+
+						angle := math.Acos(dot)
+
+						thrustControl := (secondDynamicThrust / currentMass) * 0.08
+						aeroControl := (currentDragCoef * v) / currentMass * 0.5
+						availableTurnRate := thrustControl + aeroControl
+						if availableTurnRate < 0.2 {
+							availableTurnRate = 0.2
+						}
+
+						// Защита от разрушения при довороте на высоких G
+						if v > 1.0 {
+							axialG := ((secondDynamicThrust + currentDragCoef*v*v) / currentMass) / core.SurfaceGravityEarth
+							availableLateralG := (gravityLimit * 0.85) - axialG
+							if availableLateralG <= 0.0 {
+								availableTurnRate = 0.0
+							} else {
+								safeTurnRate := (availableLateralG * core.SurfaceGravityEarth) / v
+								if availableTurnRate > safeTurnRate {
+									availableTurnRate = safeTurnRate
+								}
+							}
+						}
+
+						maxStepAngle := availableTurnRate * core.OneMomentSimulation
+						if angle > 0.0001 && maxStepAngle > 0.0 {
+							if angle <= maxStepAngle {
+								actualTurnAngle = angle
+								directX, directY, directZ = desX, desY, desZ
+							} else {
+								actualTurnAngle = maxStepAngle
+								sinAngle := math.Sin(angle)
+								w1 := math.Sin(angle-maxStepAngle) / sinAngle
+								w2 := math.Sin(maxStepAngle) / sinAngle
+
+								directX = w1*directX + w2*desX
+								directY = w1*directY + w2*desY
+								directZ = w1*directZ + w2*desZ
+
+								norm := math.Sqrt(directX*directX + directY*directY + directZ*directZ)
+								if norm > 0 {
+									directX /= norm
+									directY /= norm
+									directZ /= norm
+								}
+							}
+						}
+					}
+
+					currentThrustTotal = secondDynamicThrust
+					thrustForceX = currentThrustTotal * directX
+					thrustForceY = currentThrustTotal * directY
+					thrustForceZ = currentThrustTotal * directZ
 				}
 
 				var fdragX, fdragY, fdragZ float64
-				v := math.Sqrt(vx*vx + vy*vy + vz*vz)
+				fdragTotal := 0.0
 				if v > 0.001 {
-					currentDragCoef := 0.0
-					if airResistance > 0 && height > 1.0 {
-						currentDragCoef = airResistance * math.Exp(-y/height)
-					}
-
-					fdragTotal := currentDragCoef * v * v
-
+					fdragTotal = currentDragCoef * v * v
 					fdragX = fdragTotal * (vx / v)
 					fdragY = fdragTotal * (vy / v)
 					fdragZ = fdragTotal * (vz / v)
+				}
+
+				netNonGravX := thrustForceX - fdragX
+				netNonGravY := thrustForceY - fdragY
+				netNonGravZ := thrustForceZ - fdragZ
+
+				axialAccel := math.Sqrt(netNonGravX*netNonGravX+netNonGravY*netNonGravY+netNonGravZ*netNonGravZ) / currentMass
+				omega := actualTurnAngle / core.OneMomentSimulation
+				lateralAccel := v * omega
+				totalGLoad := math.Sqrt(axialAccel*axialAccel+lateralAccel*lateralAccel) / core.SurfaceGravityEarth
+
+				if totalGLoad > maxGLoad {
+					maxGLoad = totalGLoad
+				}
+
+				if totalGLoad > gravityLimit {
+					structuralFailure = true
+					trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
+					break
 				}
 
 				currentGravitation := 0.0
@@ -211,6 +332,15 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 				ay := ((thrustForceY - fdragY) / currentMass) - currentGravitation
 				az := (thrustForceZ - fdragZ) / currentMass
 
+				if !rocketLifted {
+					if ay > 0 || (currentGravitation == 0 && (ax != 0 || az != 0)) {
+						rocketLifted = true
+					} else {
+						ax, ay, az = 0, 0, 0
+						vx, vy, vz = 0, 0, 0
+					}
+				}
+
 				x += vx * core.OneMomentSimulation
 				y += vy * core.OneMomentSimulation
 				z += vz * core.OneMomentSimulation
@@ -219,19 +349,11 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 				vy += ay * core.OneMomentSimulation
 				vz += az * core.OneMomentSimulation
 
-				if radius > 0 && y <= 0 && vy < 0 {
+				if rocketLifted && radius > 0 && radius < 1e15 && y <= 0 && vy < 0 {
 					y = 0
-					if time < 0.5 || thrustForceY > currentGravitation {
-						vy = 0
-					} else {
-						x -= vx * core.OneMomentSimulation
-						z -= vz * core.OneMomentSimulation
-						vx = 0
-						vz = 0
-						vy = 0
-						trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
-						break
-					}
+					vx, vy, vz = 0, 0, 0
+					trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
+					break
 				}
 
 				if y > maxY {
@@ -247,15 +369,16 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 					minDistToTarget = currentDist
 				}
 
-				if stepCounter%50 == 0 {
+				if stepTimeSimulation%50 == 0 {
 					trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
 				}
-				stepCounter++
-				time += core.OneMomentSimulation
 			}
 
 			efficiencyScore := minDistToTarget
-			if maxY < 5.0 {
+			if structuralFailure {
+				overloadRatio := maxGLoad / gravityLimit
+				efficiencyScore += core.FailedLaunchPenalty * overloadRatio
+			} else if maxY < 5.0 && radius < 1e15 && radius > 0 {
 				efficiencyScore += core.FailedLaunchPenalty
 			} else {
 				proximity := math.Exp(-minDistToTarget / 500.0)
@@ -271,7 +394,8 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 				trajectoryCSV: strings.Join(trajectoryPoints, ";"),
 				resultIndex:   index,
 			}
-		}(countSimulation, rocketPopulation[countSimulation].PitchDegree, rocketPopulation[countSimulation].YawDegree, rocketPopulation[countSimulation].FirstFuel, rocketPopulation[countSimulation].SecondFuel, rocketPopulation[countSimulation].FirstBurnRate, rocketPopulation[countSimulation].SecondBurnRate, rocketPopulation[countSimulation].BodyMass, rocketPopulation[countSimulation].EngineEfficiency, radius, airResistance, gravity, height, core.TimeSimulation)
+		}(indexSimulation, rocketPopulation[indexSimulation].PitchDegree, rocketPopulation[indexSimulation].YawDegree, rocketPopulation[indexSimulation].FirstFuel, rocketPopulation[indexSimulation].SecondFuel, rocketPopulation[indexSimulation].FirstBurnRate, rocketPopulation[indexSimulation].SecondBurnRate, rocketPopulation[indexSimulation].BodyMass, rocketPopulation[indexSimulation].EngineEfficiency, rocketPopulation[indexSimulation].GravityLimit, radius, airResistance, gravity, height)
+
 	}
 	wg.Wait()
 	close(channelResultSimulation)
@@ -294,9 +418,9 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 
 	fmt.Println("─────────────── Generation Summary ───────────────")
 	fmt.Printf("🧬 %s[EVOLUTION]%s Median Miss: %s%.2f meters%s\n",
-		colorCyan, colorReset, colorYellow, medianFitness, colorReset)
+		cyan, reset, yellow, medianFitness, reset)
 	fmt.Printf("🏆 %s[TOP ROCKET]%s Best Score: %s%.2f%s | Max Altitude: %s%.1f m%s\n",
-		colorGreen, colorReset, colorGreen, bestFitness, colorReset, colorPurple, bestMaxY, colorReset)
+		green, reset, green, bestFitness, reset, purple, bestMaxY, reset)
 	fmt.Println("──────────────────────────────────────────────────")
 
 	var bestRockets []core.Rocket
@@ -304,7 +428,7 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 		bestRockets = append(bestRockets, rocketPopulation[b])
 	}
 
-	return bestRockets, medianFitness
+	return medianFitness, bestRockets
 }
 
 func main() {
@@ -333,15 +457,6 @@ func main() {
 		return
 	}
 
-	defer func() {
-		err := core.GlobalFlush(tools)
-		if err != nil {
-			fmt.Printf("❌ %s[IO ERROR]%s Failed to flush final data buffer to network: %v\n", red, reset, err)
-		} else {
-			fmt.Printf("✨ %s[SUCCESS]%s Data synchronization completed successfully. Connection closed cleanly.\n", green, reset)
-		}
-	}()
-
 	err = core.GlobalFlush(tools)
 	if err != nil {
 		fmt.Printf("❌ %s[IO ERROR]%s Failed to flush handshake data buffer to network: %v\n", red, reset, err)
@@ -363,16 +478,16 @@ func main() {
 
 		switch obtainedCommand {
 		case "COMMAND1":
-			listCharacerisics, err := core.ReadInputSliced(tools.Reader)
+			listCharacterisics, err := core.ReadInputSliced(tools.Reader)
 			if err != nil {
 				fmt.Printf("❌ %s[DATA ERROR]%s Failed to read simulation configuration parameters: %v\n", red, reset, err)
-				continue
+				return
 			}
 
-			targetX, targetY, targetZ, populationSize, length, err := readCalculationParameters(listCharacerisics)
+			targetX, targetY, targetZ, populationSize, length, err := readCalculationParameters(listCharacterisics)
 			if err != nil {
 				fmt.Printf("❌ %s[PARSING ERROR]%s Invalid format in simulation parameters: %v\n", red, reset, err)
-				continue
+				return
 			}
 
 			fmt.Printf("📥 %s[COMMAND1]%s Received command. Target: (%d, %d, %d) | Population Size: %d\n",
@@ -381,14 +496,15 @@ func main() {
 			rocketPopulation, err := core.ParseNRocket(length, tools.Reader)
 			if err != nil {
 				fmt.Printf("❌ %s[PARSE ERROR]%s Failed to parse population DNA: %v\n", red, reset, err)
-				continue
+				return
 			}
 
-			bestRockets, median := CalculationTrajectory(radius, airResistance, gravity, height, targetX, targetY, targetZ, populationSize, rocketPopulation)
+			median, bestRockets := CalculationTrajectory(radius, airResistance, gravity, height, targetX, targetY, targetZ, populationSize, rocketPopulation)
 
-			_, err = fmt.Fprintf(tools.Writer, "%v|%v\n", median, len(bestRockets))
+			_, err = fmt.Fprintf(tools.Writer, "%v|%v\n", len(bestRockets), median)
 			if err != nil {
 				fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed to send generational median score to server: %v\n", red, reset, err)
+				return
 			}
 			err = core.GlobalFlush(tools)
 			if err != nil {
@@ -398,10 +514,10 @@ func main() {
 
 			for i := 0; i < len(bestRockets); i++ {
 				currentRocket := bestRockets[i]
-				_, err := fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", currentRocket.PitchDegree, currentRocket.YawDegree, currentRocket.FirstFuel, currentRocket.SecondFuel, currentRocket.FirstBurnRate, currentRocket.SecondBurnRate, currentRocket.BodyMass, currentRocket.EngineEfficiency, currentRocket.X, currentRocket.Y, currentRocket.Z, currentRocket.Fitness, currentRocket.TrajectoryCSV)
+				_, err := fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v\n", currentRocket.PitchDegree, currentRocket.YawDegree, currentRocket.FirstFuel, currentRocket.SecondFuel, currentRocket.FirstBurnRate, currentRocket.SecondBurnRate, currentRocket.BodyMass, currentRocket.EngineEfficiency, currentRocket.GravityLimit, currentRocket.X, currentRocket.Y, currentRocket.Z, currentRocket.Fitness, currentRocket.TrajectoryCSV)
 				if err != nil {
 					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed to stream optimized rocket DNA payload back to server: %v\n", red, reset, err)
-					break
+					return
 				}
 			}
 			err = core.GlobalFlush(tools)
@@ -410,8 +526,7 @@ func main() {
 				return
 			}
 
-			fmt.Printf("📤 %s[TRANSMISSION]%s Successfully sent back median (%.2f) and %d best rocket DNA sets.\n",
-				green, reset, median, len(bestRockets))
+			fmt.Printf("📤 %s[TRANSMISSION]%s Successfully sent back %d best rocket DNA sets.\n", green, reset, len(bestRockets))
 		case "COMMAND2":
 			radius, airResistance, gravity, height, err = readPlanetCharacteristics(tools.Reader)
 			if err != nil {
