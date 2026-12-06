@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"compress/flate"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -37,25 +38,29 @@ func GlobalFlush(tools ConnectionTools) error {
 }
 
 func CloseWriters(tools ConnectionTools) error {
+	var errs []error
 	if tools.Conn != nil {
 		if tools.Writer != nil {
 			err := GlobalFlush(tools)
 			if err != nil {
-				return err
+				errs = append(errs, err)
 			}
 		}
 
 		if tools.Compressor != nil {
 			err := tools.Compressor.Close()
 			if err != nil {
-				return err
+				errs = append(errs, err)
 			}
 		}
 
-		tools.Conn.Close()
+		err := tools.Conn.Close()
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 func CreateTools(connection net.Conn, reader *bufio.Reader) (connectionTools ConnectionTools, err error) {
@@ -78,7 +83,7 @@ func CreateTools(connection net.Conn, reader *bufio.Reader) (connectionTools Con
 }
 
 func ParseFloat(slice []string, position int) (float64, error) {
-	if position >= len(slice) {
+	if position >= len(slice) || position < 0 {
 		return 0.0, fmt.Errorf("index %v out of range", position)
 	}
 	result, err := strconv.ParseFloat(strings.TrimSpace(slice[position]), 64)
@@ -89,7 +94,7 @@ func ParseFloat(slice []string, position int) (float64, error) {
 }
 
 func ParseInt(slice []string, position int) (int, error) {
-	if position >= len(slice) {
+	if position >= len(slice) || position < 0 {
 		return 0, fmt.Errorf("index %v out of range", position)
 	}
 	result, err := strconv.ParseInt(strings.TrimSpace(slice[position]), 10, 64)
@@ -105,6 +110,9 @@ func ReadInput(bufferedReader *bufio.Reader) (string, error) {
 		return "", err
 	}
 	readData = strings.TrimSpace(readData)
+	if readData != "" && err == io.EOF {
+		err = nil
+	}
 	return readData, err
 }
 
@@ -113,6 +121,9 @@ func ReadInputSliced(bufferedReader *bufio.Reader) ([]string, error) {
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
+
+	readData = strings.TrimSpace(readData)
+
 	splittedData := strings.Split(readData, "|")
 	if err == io.EOF && splittedData[0] != "" {
 		err = nil
@@ -125,6 +136,9 @@ func ReadInputCommaSliced(bufferedReader *bufio.Reader) ([]string, error) {
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
+
+	readData = strings.TrimSpace(readData)
+
 	splittedData := strings.Split(readData, ",")
 	if err == io.EOF && splittedData[0] != "" {
 		err = nil
@@ -133,12 +147,18 @@ func ReadInputCommaSliced(bufferedReader *bufio.Reader) ([]string, error) {
 }
 
 func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
+	if rocket.GravityLimit <= 0 {
+		ApplyRandomMaterial(&rocket)
+	}
+
 	var maxFuel float64
+
 	if distance > 100000.0 {
 		maxFuel = 32.0
 	} else {
 		maxFuel = 16.0
 	}
+
 	baseMaxEfficiency := 2500.0
 
 	gravityRatio := gravity / 9.81
@@ -230,11 +250,6 @@ func ValidationRocket(rocket Rocket, distance, gravity float64) Rocket {
 		rocket.SecondBurnRate = 0.05
 	}
 
-	if rocket.GravityLimit < 0 {
-		ApplyRandomMaterial(&rocket)
-	}
-
-	rocket = Rocket{PitchDegree: rocket.PitchDegree, YawDegree: rocket.YawDegree, FirstFuel: rocket.FirstFuel, SecondFuel: rocket.SecondFuel, FirstBurnRate: rocket.FirstBurnRate, SecondBurnRate: rocket.SecondBurnRate, BodyMass: rocket.BodyMass, EngineEfficiency: rocket.EngineEfficiency, Fitness: rocket.Fitness, X: rocket.X, Y: rocket.Y, Z: rocket.Z, TrajectoryCSV: rocket.TrajectoryCSV, GravityLimit: rocket.GravityLimit}
 	return rocket
 }
 

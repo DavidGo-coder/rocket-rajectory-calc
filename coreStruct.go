@@ -42,7 +42,7 @@ type Planet struct {
 	Height        float64
 }
 
-var AvaliablePlanets = []Planet{
+var AvailablePlanets = []Planet{
 	{planetMercury, radiusPlanetMercury, airResistanceMercury, surfaceGravityMercury, scaleHeightMercury},
 	{planetVenus, radiusPlanetVenus, airResistanceVenus, surfaceGravityVenus, scaleHeightVenus},
 	{planetEarth, radiusPlanetEarth, airResistanceEarth, SurfaceGravityEarth, scaleHeightEarth},

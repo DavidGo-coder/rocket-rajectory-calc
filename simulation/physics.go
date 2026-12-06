@@ -6,8 +6,9 @@ import (
 	"math"
 	"net"
 	"sort"
-	"strings"
+	"strconv"
 	"sync"
+	"time"
 
 	core "github.com/DavidGo-coder/rocket-trajecory-calc"
 )
@@ -24,6 +25,15 @@ const (
 	bold                  = "\x1b[1m"
 	purple                = "\x1b[35m"
 )
+
+type ResultSimulation struct {
+	x             float64
+	y             float64
+	z             float64
+	trajectoryCSV string
+	score         float64
+	resultIndex   int
+}
 
 func readPlanetCharacteristics(bufferedReader *bufio.Reader) (float64, float64, float64, float64, error) {
 	listCharacterisics, err := core.ReadInputSliced(bufferedReader)
@@ -82,6 +92,311 @@ func readCalculationParameters(listCharacterisics []string) (int, int, int, int,
 	return targetX, targetY, targetZ, populationSize, length, nil
 }
 
+func appendPoints(trajectoryBuffer []byte, pointX, pointY, pointZ float64) []byte {
+	if len(trajectoryBuffer) > 0 {
+		trajectoryBuffer = append(trajectoryBuffer, ';')
+	}
+
+	trajectoryBuffer = strconv.AppendFloat(trajectoryBuffer, pointX, 'f', 2, 64)
+	trajectoryBuffer = append(trajectoryBuffer, ',')
+
+	trajectoryBuffer = strconv.AppendFloat(trajectoryBuffer, pointY, 'f', 2, 64)
+	trajectoryBuffer = append(trajectoryBuffer, ',')
+
+	trajectoryBuffer = strconv.AppendFloat(trajectoryBuffer, pointZ, 'f', 2, 64)
+
+	return trajectoryBuffer
+}
+
+func calculateOneRocketTrajectory(channelResultSimulation chan ResultSimulation, wg *sync.WaitGroup, index int, targetX, targetY, targetZ, pitchDegree, yawDegree, firstFuel, secondFuel, firstBurnRate, secondBurnRate, bodyMass, engineEfficiency, gravityLimit, radius, airResistance, gravity, height float64) {
+	defer wg.Done()
+
+	timeFirstStage := 0.0
+	if firstBurnRate > 0 {
+		timeFirstStage = firstFuel / firstBurnRate
+	}
+
+	timeSecondStage := 0.0
+	if secondBurnRate > 0 {
+		timeSecondStage = secondFuel / secondBurnRate
+	}
+
+	totalBurnTime := timeFirstStage + timeSecondStage
+
+	addFlightTime := math.Max(60.0, totalBurnTime*0.5)
+
+	dynamicTimeSimulation := totalBurnTime + addFlightTime
+
+	if dynamicTimeSimulation < 100.0 {
+		dynamicTimeSimulation = 100.0
+	} else if dynamicTimeSimulation > 3600.0 {
+		dynamicTimeSimulation = 3600.0
+	}
+
+	recordStep := max(50, int(dynamicTimeSimulation/core.OneMomentSimulation)/500)
+
+	if gravityLimit <= 0.0 {
+		gravityLimit = core.StructuralGThreshold
+	}
+
+	pitchRadians := pitchDegree * math.Pi / 180.0
+	yawRadians := yawDegree * math.Pi / 180.0
+
+	vx, vy, vz := 0.0, 0.0, 0.0
+	x, y, z := 0.0, 0.0, 0.0
+	maxY := 0.0
+
+	var trajectoryBuffer []byte
+	minDistToTarget := math.Sqrt(targetX*targetX + targetY*targetY + targetZ*targetZ)
+
+	totalFuel := firstFuel + secondFuel
+	massFirstStage := 0.0
+	if totalFuel > 0 {
+		massFirstStage = (bodyMass * 0.6) * (firstFuel / totalFuel)
+	}
+
+	structuralFailure := false
+	maxGLoad := 0.0
+	firstStageDropped := false
+	rocketLifted := false
+	if gravity <= 0.0 || radius <= 0.0 || radius >= 1e15 {
+		rocketLifted = true
+	}
+
+	firstDynamicThrust := firstBurnRate * engineEfficiency
+	secondDynamicThrust := secondBurnRate * engineEfficiency
+
+	directX := math.Cos(pitchRadians) * math.Cos(yawRadians)
+	directY := math.Sin(pitchRadians)
+	directZ := math.Cos(pitchRadians) * math.Sin(yawRadians)
+
+	for stepTimeSimulation := 0; stepTimeSimulation < int(dynamicTimeSimulation/core.OneMomentSimulation); stepTimeSimulation++ {
+		if firstFuel <= 0 && !firstStageDropped {
+			bodyMass -= massFirstStage
+			firstStageDropped = true
+		}
+
+		currentMass := bodyMass + firstFuel + secondFuel
+		if currentMass < 0.1 {
+			currentMass = 0.1
+		}
+
+		v := math.Sqrt(vx*vx + vy*vy + vz*vz)
+		currentDragCoef := 0.0
+		if airResistance > 0 && height > 1.0 {
+			currentDragCoef = airResistance * math.Exp(-y/height)
+		}
+
+		var thrustForceX, thrustForceY, thrustForceZ float64
+		var currentThrustTotal float64
+		actualTurnAngle := 0.0
+
+		if firstFuel > 0 {
+			fuelConsumed := firstBurnRate * core.OneMomentSimulation
+
+			if fuelConsumed > firstFuel {
+				firstDynamicThrust = (firstFuel / core.OneMomentSimulation) * engineEfficiency
+				firstFuel = 0
+			} else {
+				firstFuel -= fuelConsumed
+			}
+
+			currentThrustTotal = firstDynamicThrust
+			thrustForceX = currentThrustTotal * directX
+			thrustForceY = currentThrustTotal * directY
+			thrustForceZ = currentThrustTotal * directZ
+
+		} else if secondFuel > 0 {
+			fuelConsumed := secondBurnRate * core.OneMomentSimulation
+
+			if fuelConsumed > secondFuel {
+				secondDynamicThrust = (secondFuel / core.OneMomentSimulation) * engineEfficiency
+				secondFuel = 0
+			} else {
+				secondFuel -= fuelConsumed
+			}
+
+			toTargetX := targetX - x
+			toTargetY := targetY - y
+			toTargetZ := targetZ - z
+			distToTarget := math.Sqrt(toTargetX*toTargetX + toTargetY*toTargetY + toTargetZ*toTargetZ)
+
+			if distToTarget > 0.001 {
+				desX := toTargetX / distToTarget
+				desY := toTargetY / distToTarget
+				desZ := toTargetZ / distToTarget
+
+				dot := directX*desX + directY*desY + directZ*desZ
+				if dot > 1.0 {
+					dot = 1.0
+				} else if dot < -1.0 {
+					dot = -1.0
+				}
+
+				if dot < -0.9999 {
+					if math.Abs(directX) < 0.9 {
+						desX, desY, desZ = 0.0, directZ, -directY
+					} else {
+						desX, desY, desZ = -directZ, 0.0, directX
+					}
+					dot = 0.0
+				}
+
+				angle := math.Acos(dot)
+
+				thrustControl := (secondDynamicThrust / currentMass) * 0.08
+				aeroControl := (currentDragCoef * v) / currentMass * 0.5
+				availableTurnRate := thrustControl + aeroControl
+				if availableTurnRate < 0.2 {
+					availableTurnRate = 0.2
+				}
+
+				if v > 1.0 {
+					axialG := ((secondDynamicThrust + currentDragCoef*v*v) / currentMass) / core.SurfaceGravityEarth
+					availableLateralG := (gravityLimit * 0.85) - axialG
+					if availableLateralG <= 0.0 {
+						availableTurnRate = 0.0
+					} else {
+						safeTurnRate := (availableLateralG * core.SurfaceGravityEarth) / v
+						if availableTurnRate > safeTurnRate {
+							availableTurnRate = safeTurnRate
+						}
+					}
+				}
+
+				maxStepAngle := availableTurnRate * core.OneMomentSimulation
+				if angle > 0.0001 && maxStepAngle > 0.0 {
+					if angle <= maxStepAngle {
+						actualTurnAngle = angle
+						directX, directY, directZ = desX, desY, desZ
+					} else {
+						actualTurnAngle = maxStepAngle
+						sinAngle := math.Sin(angle)
+						w1 := math.Sin(angle-maxStepAngle) / sinAngle
+						w2 := math.Sin(maxStepAngle) / sinAngle
+
+						directX = w1*directX + w2*desX
+						directY = w1*directY + w2*desY
+						directZ = w1*directZ + w2*desZ
+
+						norm := math.Sqrt(directX*directX + directY*directY + directZ*directZ)
+						if norm > 0 {
+							directX /= norm
+							directY /= norm
+							directZ /= norm
+						}
+					}
+				}
+			}
+
+			currentThrustTotal = secondDynamicThrust
+			thrustForceX = currentThrustTotal * directX
+			thrustForceY = currentThrustTotal * directY
+			thrustForceZ = currentThrustTotal * directZ
+		}
+
+		var fdragX, fdragY, fdragZ float64
+		fdragTotal := 0.0
+		if v > 0.001 {
+			fdragTotal = currentDragCoef * v * v
+			fdragX = fdragTotal * (vx / v)
+			fdragY = fdragTotal * (vy / v)
+			fdragZ = fdragTotal * (vz / v)
+		}
+
+		netNonGravX := thrustForceX - fdragX
+		netNonGravY := thrustForceY - fdragY
+		netNonGravZ := thrustForceZ - fdragZ
+
+		axialAccel := math.Sqrt(netNonGravX*netNonGravX+netNonGravY*netNonGravY+netNonGravZ*netNonGravZ) / currentMass
+		omega := actualTurnAngle / core.OneMomentSimulation
+		lateralAccel := v * omega
+		totalGLoad := math.Sqrt(axialAccel*axialAccel+lateralAccel*lateralAccel) / core.SurfaceGravityEarth
+
+		if totalGLoad > maxGLoad {
+			maxGLoad = totalGLoad
+		}
+
+		if totalGLoad > gravityLimit {
+			structuralFailure = true
+			trajectoryBuffer = appendPoints(trajectoryBuffer, x, y, z)
+			break
+		}
+
+		currentGravitation := 0.0
+		if radius > 0 && radius < 1e15 {
+			t := radius / (radius + y)
+			currentGravitation = gravity * (t * t)
+		}
+
+		ax := (thrustForceX - fdragX) / currentMass
+		ay := ((thrustForceY - fdragY) / currentMass) - currentGravitation
+		az := (thrustForceZ - fdragZ) / currentMass
+
+		if !rocketLifted {
+			if ay > 0 || (currentGravitation == 0 && (ax != 0 || az != 0)) {
+				rocketLifted = true
+			} else {
+				ax, ay, az = 0, 0, 0
+				vx, vy, vz = 0, 0, 0
+			}
+		}
+
+		x += vx * core.OneMomentSimulation
+		y += vy * core.OneMomentSimulation
+		z += vz * core.OneMomentSimulation
+
+		vx += ax * core.OneMomentSimulation
+		vy += ay * core.OneMomentSimulation
+		vz += az * core.OneMomentSimulation
+
+		if rocketLifted && radius > 0 && radius < 1e15 && y <= 0 && vy < 0 {
+			y = 0
+			vx, vy, vz = 0, 0, 0
+			trajectoryBuffer = appendPoints(trajectoryBuffer, x, y, z)
+			break
+		}
+
+		if y > maxY {
+			maxY = y
+		}
+
+		dx := targetX - x
+		dy := targetY - y
+		dz := targetZ - z
+		currentDist := math.Sqrt(dx*dx + dy*dy + dz*dz)
+
+		if currentDist < minDistToTarget {
+			minDistToTarget = currentDist
+		}
+
+		if stepTimeSimulation%recordStep == 0 {
+			trajectoryBuffer = appendPoints(trajectoryBuffer, x, y, z)
+		}
+	}
+
+	efficiencyScore := minDistToTarget
+	if structuralFailure {
+		overloadRatio := maxGLoad / gravityLimit
+		efficiencyScore += core.FailedLaunchPenalty * overloadRatio
+	} else if maxY < 5.0 && radius < 1e15 && radius > 0 {
+		efficiencyScore += core.FailedLaunchPenalty
+	} else {
+		proximity := math.Exp(-minDistToTarget / 500.0)
+		remainingFuel := firstFuel + secondFuel
+		efficiencyScore -= remainingFuel * 2.0 * proximity
+	}
+
+	channelResultSimulation <- ResultSimulation{
+		x:             x,
+		y:             maxY,
+		z:             z,
+		score:         efficiencyScore,
+		trajectoryCSV: string(trajectoryBuffer),
+		resultIndex:   index,
+	}
+}
+
 func CalculationTrajectory(radius, airResistance, gravity, height float64, targetCoordinateX, targetCoordinateY, targetCoordinateZ, populationSize int, rocketPopulation []core.Rocket) (float64, []core.Rocket) {
 	if len(rocketPopulation) < populationSize {
 		populationSize = len(rocketPopulation)
@@ -89,7 +404,8 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 	if populationSize == 0 {
 		fmt.Println("⚠️  \x1b[33m[PHYSICS WARNING]\x1b[0m Empty population received for simulation. Skipping.")
 		return 0.0, nil
-	} else if populationSize < 0 {
+	}
+	if populationSize < 0 {
 		fmt.Println("⚠️  \x1b[33m[PHYSICS WARNING]\x1b[0m Negative population received for simulation. Skipping.")
 		return 0.0, nil
 	}
@@ -100,302 +416,16 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 	var wg sync.WaitGroup
 	wg.Add(populationSize)
 
-	type ResultSimulation struct {
-		x             float64
-		y             float64
-		z             float64
-		trajectoryCSV string
-		score         float64
-		resultIndex   int
-	}
-
 	channelResultSimulation := make(chan ResultSimulation, populationSize)
 
+	targetX := float64(targetCoordinateX)
+	targetY := float64(targetCoordinateY)
+	targetZ := float64(targetCoordinateZ)
+
+	var currentRocket core.Rocket
 	for indexSimulation := 0; indexSimulation < populationSize; indexSimulation++ {
-		go func(index int, pitchDegree, yawDegree, firstFuel, secondFuel, firstBurnRate, secondBurnRate, bodyMass, engineEfficiency, gravityLimit, radius, airResistance, gravity, height float64) {
-			defer wg.Done()
-
-			timeFirstStage := 0.0
-			if firstBurnRate > 0 {
-				timeFirstStage = firstFuel / firstBurnRate
-			}
-
-			timeSecondStage := 0.0
-			if secondBurnRate > 0 {
-				timeSecondStage = secondFuel / secondBurnRate
-			}
-
-			totalBurnTime := timeFirstStage + timeSecondStage
-
-			addFlightTime := math.Max(60.0, totalBurnTime*0.5)
-
-			dynamicTimeSimulation := totalBurnTime + addFlightTime
-
-			if dynamicTimeSimulation < 100.0 {
-				dynamicTimeSimulation = 100.0
-			} else if dynamicTimeSimulation > 3600.0 {
-				dynamicTimeSimulation = 3600.0
-			}
-
-			if gravityLimit <= 0.0 {
-				gravityLimit = core.StructuralGThreshold
-			}
-
-			pitchRadians := pitchDegree * math.Pi / 180.0
-			yawRadians := yawDegree * math.Pi / 180.0
-
-			vx, vy, vz := 0.0, 0.0, 0.0
-			x, y, z := 0.0, 0.0, 0.0
-			maxY := 0.0
-
-			var trajectoryPoints []string
-
-			targetX := float64(targetCoordinateX)
-			targetY := float64(targetCoordinateY)
-			targetZ := float64(targetCoordinateZ)
-
-			minDistToTarget := math.Sqrt(targetX*targetX + targetY*targetY + targetZ*targetZ)
-
-			totalFuel := firstFuel + secondFuel
-			massFirstStage := 0.0
-			if totalFuel > 0 {
-				massFirstStage = (bodyMass * 0.6) * (firstFuel / totalFuel)
-			}
-
-			structuralFailure := false
-			maxGLoad := 0.0
-			firstStageDropped := false
-			rocketLifted := false
-			if gravity <= 0.0 || radius <= 0.0 || radius >= 1e15 {
-				rocketLifted = true
-			}
-
-			firstDynamicThrust := firstBurnRate * engineEfficiency
-			secondDynamicThrust := secondBurnRate * engineEfficiency
-
-			directX := math.Cos(pitchRadians) * math.Cos(yawRadians)
-			directY := math.Sin(pitchRadians)
-			directZ := math.Cos(pitchRadians) * math.Sin(yawRadians)
-
-			for stepTimeSimulation := 0; stepTimeSimulation < int(dynamicTimeSimulation/core.OneMomentSimulation); stepTimeSimulation++ {
-				if firstFuel <= 0 && !firstStageDropped {
-					bodyMass -= massFirstStage
-					firstStageDropped = true
-				}
-
-				currentMass := bodyMass + firstFuel + secondFuel
-				if currentMass < 0.1 {
-					currentMass = 0.1
-				}
-
-				v := math.Sqrt(vx*vx + vy*vy + vz*vz)
-				currentDragCoef := 0.0
-				if airResistance > 0 && height > 1.0 {
-					currentDragCoef = airResistance * math.Exp(-y/height)
-				}
-
-				var thrustForceX, thrustForceY, thrustForceZ float64
-				var currentThrustTotal float64
-				actualTurnAngle := 0.0
-
-				if firstFuel > 0 {
-					fuelConsumed := firstBurnRate * core.OneMomentSimulation
-
-					if fuelConsumed > firstFuel {
-						firstDynamicThrust = (firstFuel / core.OneMomentSimulation) * engineEfficiency
-						firstFuel = 0
-					} else {
-						firstFuel -= fuelConsumed
-					}
-
-					currentThrustTotal = firstDynamicThrust
-					thrustForceX = currentThrustTotal * directX
-					thrustForceY = currentThrustTotal * directY
-					thrustForceZ = currentThrustTotal * directZ
-
-				} else if secondFuel > 0 {
-					fuelConsumed := secondBurnRate * core.OneMomentSimulation
-
-					if fuelConsumed > secondFuel {
-						secondDynamicThrust = (secondFuel / core.OneMomentSimulation) * engineEfficiency
-						secondFuel = 0
-					} else {
-						secondFuel -= fuelConsumed
-					}
-
-					toTargetX := targetX - x
-					toTargetY := targetY - y
-					toTargetZ := targetZ - z
-					distToTarget := math.Sqrt(toTargetX*toTargetX + toTargetY*toTargetY + toTargetZ*toTargetZ)
-
-					if distToTarget > 0.001 {
-						desX := toTargetX / distToTarget
-						desY := toTargetY / distToTarget
-						desZ := toTargetZ / distToTarget
-
-						dot := directX*desX + directY*desY + directZ*desZ
-						if dot > 1.0 {
-							dot = 1.0
-						} else if dot < -1.0 {
-							dot = -1.0
-						}
-
-						angle := math.Acos(dot)
-
-						thrustControl := (secondDynamicThrust / currentMass) * 0.08
-						aeroControl := (currentDragCoef * v) / currentMass * 0.5
-						availableTurnRate := thrustControl + aeroControl
-						if availableTurnRate < 0.2 {
-							availableTurnRate = 0.2
-						}
-
-						// Защита от разрушения при довороте на высоких G
-						if v > 1.0 {
-							axialG := ((secondDynamicThrust + currentDragCoef*v*v) / currentMass) / core.SurfaceGravityEarth
-							availableLateralG := (gravityLimit * 0.85) - axialG
-							if availableLateralG <= 0.0 {
-								availableTurnRate = 0.0
-							} else {
-								safeTurnRate := (availableLateralG * core.SurfaceGravityEarth) / v
-								if availableTurnRate > safeTurnRate {
-									availableTurnRate = safeTurnRate
-								}
-							}
-						}
-
-						maxStepAngle := availableTurnRate * core.OneMomentSimulation
-						if angle > 0.0001 && maxStepAngle > 0.0 {
-							if angle <= maxStepAngle {
-								actualTurnAngle = angle
-								directX, directY, directZ = desX, desY, desZ
-							} else {
-								actualTurnAngle = maxStepAngle
-								sinAngle := math.Sin(angle)
-								w1 := math.Sin(angle-maxStepAngle) / sinAngle
-								w2 := math.Sin(maxStepAngle) / sinAngle
-
-								directX = w1*directX + w2*desX
-								directY = w1*directY + w2*desY
-								directZ = w1*directZ + w2*desZ
-
-								norm := math.Sqrt(directX*directX + directY*directY + directZ*directZ)
-								if norm > 0 {
-									directX /= norm
-									directY /= norm
-									directZ /= norm
-								}
-							}
-						}
-					}
-
-					currentThrustTotal = secondDynamicThrust
-					thrustForceX = currentThrustTotal * directX
-					thrustForceY = currentThrustTotal * directY
-					thrustForceZ = currentThrustTotal * directZ
-				}
-
-				var fdragX, fdragY, fdragZ float64
-				fdragTotal := 0.0
-				if v > 0.001 {
-					fdragTotal = currentDragCoef * v * v
-					fdragX = fdragTotal * (vx / v)
-					fdragY = fdragTotal * (vy / v)
-					fdragZ = fdragTotal * (vz / v)
-				}
-
-				netNonGravX := thrustForceX - fdragX
-				netNonGravY := thrustForceY - fdragY
-				netNonGravZ := thrustForceZ - fdragZ
-
-				axialAccel := math.Sqrt(netNonGravX*netNonGravX+netNonGravY*netNonGravY+netNonGravZ*netNonGravZ) / currentMass
-				omega := actualTurnAngle / core.OneMomentSimulation
-				lateralAccel := v * omega
-				totalGLoad := math.Sqrt(axialAccel*axialAccel+lateralAccel*lateralAccel) / core.SurfaceGravityEarth
-
-				if totalGLoad > maxGLoad {
-					maxGLoad = totalGLoad
-				}
-
-				if totalGLoad > gravityLimit {
-					structuralFailure = true
-					trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
-					break
-				}
-
-				currentGravitation := 0.0
-				if radius > 0 && radius < 1e15 {
-					t := radius / (radius + y)
-					currentGravitation = gravity * (t * t)
-				}
-
-				ax := (thrustForceX - fdragX) / currentMass
-				ay := ((thrustForceY - fdragY) / currentMass) - currentGravitation
-				az := (thrustForceZ - fdragZ) / currentMass
-
-				if !rocketLifted {
-					if ay > 0 || (currentGravitation == 0 && (ax != 0 || az != 0)) {
-						rocketLifted = true
-					} else {
-						ax, ay, az = 0, 0, 0
-						vx, vy, vz = 0, 0, 0
-					}
-				}
-
-				x += vx * core.OneMomentSimulation
-				y += vy * core.OneMomentSimulation
-				z += vz * core.OneMomentSimulation
-
-				vx += ax * core.OneMomentSimulation
-				vy += ay * core.OneMomentSimulation
-				vz += az * core.OneMomentSimulation
-
-				if rocketLifted && radius > 0 && radius < 1e15 && y <= 0 && vy < 0 {
-					y = 0
-					vx, vy, vz = 0, 0, 0
-					trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
-					break
-				}
-
-				if y > maxY {
-					maxY = y
-				}
-
-				dx := targetX - x
-				dy := targetY - y
-				dz := targetZ - z
-				currentDist := math.Sqrt(dx*dx + dy*dy + dz*dz)
-
-				if currentDist < minDistToTarget {
-					minDistToTarget = currentDist
-				}
-
-				if stepTimeSimulation%50 == 0 {
-					trajectoryPoints = append(trajectoryPoints, fmt.Sprintf("%.2f,%.2f,%.2f", x, y, z))
-				}
-			}
-
-			efficiencyScore := minDistToTarget
-			if structuralFailure {
-				overloadRatio := maxGLoad / gravityLimit
-				efficiencyScore += core.FailedLaunchPenalty * overloadRatio
-			} else if maxY < 5.0 && radius < 1e15 && radius > 0 {
-				efficiencyScore += core.FailedLaunchPenalty
-			} else {
-				proximity := math.Exp(-minDistToTarget / 500.0)
-				remainingFuel := firstFuel + secondFuel
-				efficiencyScore -= remainingFuel * 2.0 * proximity
-			}
-
-			channelResultSimulation <- ResultSimulation{
-				x:             x,
-				y:             maxY,
-				z:             z,
-				score:         efficiencyScore,
-				trajectoryCSV: strings.Join(trajectoryPoints, ";"),
-				resultIndex:   index,
-			}
-		}(indexSimulation, rocketPopulation[indexSimulation].PitchDegree, rocketPopulation[indexSimulation].YawDegree, rocketPopulation[indexSimulation].FirstFuel, rocketPopulation[indexSimulation].SecondFuel, rocketPopulation[indexSimulation].FirstBurnRate, rocketPopulation[indexSimulation].SecondBurnRate, rocketPopulation[indexSimulation].BodyMass, rocketPopulation[indexSimulation].EngineEfficiency, rocketPopulation[indexSimulation].GravityLimit, radius, airResistance, gravity, height)
-
+		currentRocket = rocketPopulation[indexSimulation]
+		go calculateOneRocketTrajectory(channelResultSimulation, &wg, indexSimulation, targetX, targetY, targetZ, currentRocket.PitchDegree, currentRocket.YawDegree, currentRocket.FirstFuel, currentRocket.SecondFuel, currentRocket.FirstBurnRate, currentRocket.SecondBurnRate, currentRocket.BodyMass, currentRocket.EngineEfficiency, currentRocket.GravityLimit, radius, airResistance, gravity, height)
 	}
 	wg.Wait()
 	close(channelResultSimulation)
@@ -412,7 +442,14 @@ func CalculationTrajectory(radius, airResistance, gravity, height float64, targe
 		return rocketPopulation[i].Fitness < rocketPopulation[j].Fitness
 	})
 
-	medianFitness := rocketPopulation[populationSize/2].Fitness
+	var medianFitness float64
+	if populationSize%2 == 0 {
+		firstMedian := rocketPopulation[int(float64(populationSize/2)+0.5)].Fitness
+		secondMedian := rocketPopulation[int(float64(populationSize/2)-0.5)].Fitness
+		medianFitness = (firstMedian + secondMedian) / 2
+	} else {
+		medianFitness = rocketPopulation[populationSize/2].Fitness
+	}
 	bestFitness := rocketPopulation[0].Fitness
 	bestMaxY := rocketPopulation[0].Y
 
@@ -435,7 +472,8 @@ func main() {
 	address := net.JoinHostPort(hostConnection, portConnection)
 
 	fmt.Printf("🌐 %s[NETWORK]%s Attempting to connect to remote host at %s...\n", cyan, reset, address)
-	connection, err := net.Dial("tcp", address)
+
+	connection, err := net.DialTimeout("tcp", address, 5*time.Second)
 	if err != nil {
 		fmt.Printf("❌ %s%s[CONNECTION ERROR]%s Could not establish connection to remote host at %v: %v\n",
 			red, bold, reset, address, err)
@@ -504,11 +542,6 @@ func main() {
 			_, err = fmt.Fprintf(tools.Writer, "%v|%v\n", len(bestRockets), median)
 			if err != nil {
 				fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed to send generational median score to server: %v\n", red, reset, err)
-				return
-			}
-			err = core.GlobalFlush(tools)
-			if err != nil {
-				fmt.Printf("❌ %s[IO ERROR]%s Failed to flush generation summary buffer to network: %v\n", red, reset, err)
 				return
 			}
 
