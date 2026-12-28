@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"compress/flate"
+	"io"
 	"net"
 )
 
@@ -22,10 +23,11 @@ type Rocket struct {
 }
 
 type ConnectionTools struct {
-	Conn       net.Conn
-	Reader     *bufio.Reader
-	Writer     *bufio.Writer
-	Compressor *flate.Writer
+	Conn         net.Conn
+	Reader       *bufio.Reader
+	Writer       *bufio.Writer
+	Compressor   *flate.Writer
+	Decompressor io.ReadCloser
 }
 
 type Material struct {
@@ -35,24 +37,31 @@ type Material struct {
 }
 
 type Planet struct {
-	Planet        string
-	Radius        float64
-	AirResistance float64
-	Gravity       float64
-	Height        float64
+	Planet         string
+	Radius         float64
+	AirResistance  float64
+	Gravity        float64
+	Height         float64
+	OrbitRadius    float64
+	PositionPlanet float64
+	OrbitAngle     float64
+	CoordinateX    float64
+	CoordinateY    float64
+	CoordinateZ    float64
 }
 
 var AvailablePlanets = []Planet{
-	{planetMercury, radiusPlanetMercury, airResistanceMercury, surfaceGravityMercury, scaleHeightMercury},
-	{planetVenus, radiusPlanetVenus, airResistanceVenus, surfaceGravityVenus, scaleHeightVenus},
-	{planetEarth, radiusPlanetEarth, airResistanceEarth, SurfaceGravityEarth, scaleHeightEarth},
-	{moon, radiusMoon, airResistanceMoon, surfaceGravityMoon, scaleHeightMoon},
-	{planetMars, radiusPlanetMars, airResistanceMars, surfaceGravityMars, scaleHeightMars},
-	{planetJupiter, radiusPlanetJupiter, airResistanceJupiter, surfaceGravityJupiter, scaleHeightJupiter},
-	{planetSaturn, radiusPlanetSaturn, airResistanceSaturn, surfaceGravitySaturn, scaleHeightSaturn},
-	{planetUranus, radiusPlanetUranus, airResistanceUranus, surfaceGravityUranus, scaleHeightUranus},
-	{planetNeptune, radiusPlanetNeptune, airResistanceNeptune, surfaceGravityNeptune, scaleHeightNeptune},
-	{space, radiusSpace, airResistanceSpace, surfaceGravitySpace, scaleHeightSpace},
+	{sun, radiusSun, airResistanceSun, surfaceGravitySun, scaleHeightSun, 0.0, 0.0, 0.0, 0, 0, 0},
+	{planetMercury, radiusPlanetMercury, airResistanceMercury, surfaceGravityMercury, scaleHeightMercury, 0.39, 38.0, 4.0, 0, 0, 0},
+	{planetVenus, radiusPlanetVenus, airResistanceVenus, surfaceGravityVenus, scaleHeightVenus, 0.72, 142.0, -2.5, 0, 0, 0},
+	{planetEarth, radiusPlanetEarth, airResistanceEarth, SurfaceGravityEarth, scaleHeightEarth, 1.00, 215.0, 0.0, 0, 0, 0},
+	{moon, radiusMoon, airResistanceMoon, surfaceGravityMoon, scaleHeightMoon, 1.00, 215.0, 0.0, 0, 0, 0},
+	{planetMars, radiusPlanetMars, airResistanceMars, surfaceGravityMars, scaleHeightMars, 1.52, 295.0, 1.8, 0, 0, 0},
+	{planetJupiter, radiusPlanetJupiter, airResistanceJupiter, surfaceGravityJupiter, scaleHeightJupiter, 5.20, 78.0, -1.3, 0, 0, 0},
+	{planetSaturn, radiusPlanetSaturn, airResistanceSaturn, surfaceGravitySaturn, scaleHeightSaturn, 9.58, 175.0, 2.5, 0, 0, 0},
+	{planetUranus, radiusPlanetUranus, airResistanceUranus, surfaceGravityUranus, scaleHeightUranus, 19.20, 330.0, -0.8, 0, 0, 0},
+	{planetNeptune, radiusPlanetNeptune, airResistanceNeptune, surfaceGravityNeptune, scaleHeightNeptune, 30.05, 110.0, 1.8, 0, 0, 0},
+	{space, radiusSpace, airResistanceSpace, surfaceGravitySpace, scaleHeightSpace, 15.50, 285.0, 0.0, 0, 0, 0},
 }
 
 var AvailableMaterials = []Material{
@@ -73,6 +82,7 @@ var AvailableMaterials = []Material{
 }
 
 const (
+	sun           = "Su"
 	planetMercury = "Me"
 	planetVenus   = "Ve"
 	planetEarth   = "Ea"
@@ -137,6 +147,7 @@ const (
 )
 
 const (
+	radiusSun           = 696340000.0
 	radiusPlanetMercury = 2439700.0
 	radiusPlanetVenus   = 6051800.0
 	radiusPlanetEarth   = 6371000.0
@@ -150,6 +161,7 @@ const (
 )
 
 const (
+	airResistanceSun     = 0.0
 	airResistanceMercury = 0.0
 	airResistanceVenus   = 1.08
 	airResistanceEarth   = 0.02
@@ -163,6 +175,7 @@ const (
 )
 
 const (
+	surfaceGravitySun     = 274.0
 	surfaceGravityMercury = 3.70
 	surfaceGravityVenus   = 8.87
 	SurfaceGravityEarth   = 9.81
@@ -176,6 +189,7 @@ const (
 )
 
 const (
+	scaleHeightSun     = 1.0
 	scaleHeightMercury = 1.0
 	scaleHeightVenus   = 15900.0
 	scaleHeightEarth   = 8500.0
@@ -193,4 +207,6 @@ const (
 	TimeSimulation       = 300.0
 	OneMomentSimulation  = 0.01
 	StructuralGThreshold = 10.0
+	AUMeters             = 149600000000.0
+	MaxSteps             = 300000
 )

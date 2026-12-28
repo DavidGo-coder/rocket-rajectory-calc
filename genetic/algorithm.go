@@ -25,37 +25,52 @@ const (
 	hostConnection string = "127.0.0.1"
 )
 
-func parseCharaceristics(bufferedReader *bufio.Reader) (int, int, float64, int, error) {
-	characteristics, err := core.ReadInputSliced(bufferedReader)
+func parseCharaceristics(bufferedReader *bufio.Reader) (int, int, float64, int, float64, float64, float64, error) {
+	characteristics, err := core.ReadPacketSliced(bufferedReader)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, 0, 0, err
 	}
 
 	count, err := core.ParseInt(characteristics, 0)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, 0, 0, err
 	}
 
 	length, err := core.ParseInt(characteristics, 1)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, 0, 0, err
 	}
 
 	median, err := core.ParseFloat(characteristics, 2)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, 0, 0, err
 	}
 
 	chunk, err := core.ParseInt(characteristics, 3)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, 0, 0, err
 	}
 
-	return count, length, median, chunk, nil
+	maximumBurnRate, err := core.ParseFloat(characteristics, 4)
+	if err != nil {
+		return 0, 0, 0, 0, 0, 0, 0, err
+	}
+
+	gravity, err := core.ParseFloat(characteristics, 5)
+	if err != nil {
+		return 0, 0, 0, 0, 0, 0, 0, err
+	}
+
+	distance, err := core.ParseFloat(characteristics, 6)
+	if err != nil {
+		return 0, 0, 0, 0, 0, 0, 0, err
+	}
+
+	return count, length, median, chunk, maximumBurnRate, gravity, distance, nil
 }
 
 func parseFirstCharacterisics(bufferedReader *bufio.Reader) (int, float64, float64, float64, core.Rocket, error) {
-	rawFirstCharacteristics, err := core.ReadInputSliced(bufferedReader)
+	rawFirstCharacteristics, err := core.ReadPacketSliced(bufferedReader)
 	if err != nil {
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
@@ -65,31 +80,31 @@ func parseFirstCharacterisics(bufferedReader *bufio.Reader) (int, float64, float
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
-	distance, err := core.ParseFloat(rawFirstCharacteristics, 2)
+	distance, err := core.ParseFloat(rawFirstCharacteristics, 1)
 	if err != nil {
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
-	maximumBurnRate, err := core.ParseFloat(rawFirstCharacteristics, 3)
+	maximumBurnRate, err := core.ParseFloat(rawFirstCharacteristics, 2)
 	if err != nil {
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
-	generation, err := core.ParseFloat(rawFirstCharacteristics, 4)
+	gravity, err := core.ParseFloat(rawFirstCharacteristics, 3)
 	if err != nil {
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
-	rocket, err := core.ReadInputSliced(bufferedReader)
+	rocket, err := core.ReadPacketSliced(bufferedReader)
 	if err != nil {
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
 
-	firstRocket, err := core.ParseRocket(rocket)
+	firstRocket, err := core.ParseRocket(rocket, "A")
 	if err != nil {
 		return 0, 0.0, 0.0, 0.0, core.Rocket{}, err
 	}
-	return populationSize, distance, maximumBurnRate, generation, firstRocket, nil
+	return populationSize, distance, maximumBurnRate, gravity, firstRocket, nil
 }
 
 func firstGeneticCalculation(firstRocket core.Rocket, populationSize int, distance, gravity float64) []core.Rocket {
@@ -231,7 +246,7 @@ func createChild(firstParent, secondParent core.Rocket, bodyMass, distance, medi
 		BodyMass:         bodyMass,
 	}
 
-	if rand.IntN(100) < 5 {
+	if rand.IntN(100) < 9 {
 		core.ApplyRandomMaterial(&child)
 	} else {
 		if rand.IntN(2) == 0 {
@@ -249,11 +264,7 @@ func createChild(firstParent, secondParent core.Rocket, bodyMass, distance, medi
 }
 
 func createFreshChild(bodyMass, distance, maximumBurnRate, gravity float64) core.Rocket {
-	coefficientPitch := 180
-	if gravity == 0 {
-		coefficientPitch = 360
-	}
-	childPitch := rand.Float64() * float64(coefficientPitch)
+	childPitch := rand.Float64() * 360
 	childYaw := rand.Float64() * 360
 	childFirstFuel := rand.Float64() * (bodyMass * 10)
 	childSecondFuel := rand.Float64() * (bodyMass * 10)
@@ -291,7 +302,7 @@ func main() {
 
 	reader := bufio.NewReader(connection)
 
-	_, err = fmt.Fprintln(connection, "I|AM|ALGORITHM")
+	err = core.SendPacket(connection, []byte("I|AM|ALGORITHM"))
 	if err != nil {
 		fmt.Printf("❌ %s[HANDSHAKE FAILED]%s Could not send identity packet: %v\n", red, reset, err)
 		return
@@ -318,7 +329,7 @@ func main() {
 
 	fmt.Printf("📡 %s[LISTENING]%s Waiting for commands from server...\n", cyan, reset)
 	for {
-		readedCommand, err := core.ReadInput(tools.Reader)
+		readedCommand, err := core.ReadPacket(tools.Reader)
 		if err != nil {
 			fmt.Printf("\n❌ %s[NETWORK ERROR]%s Connection lost with the server: %v\n", red, reset, err)
 			return
@@ -334,19 +345,22 @@ func main() {
 				return
 			}
 
-			bodyMass = firstRocket.BodyMass
+			material, err := core.SearchMaterialByLimit(firstRocket.GravityLimit)
+			if err != nil {
+				//write a comment
+				return
+			}
+
+			bodyMass = firstRocket.BodyMass / material.MassMultiplier
 			maximumBurnRate = MaxBurnRate
 			surfaceGravity = gravity
 			distance = targetDistance
 
 			population := firstGeneticCalculation(firstRocket, chunk, distance, surfaceGravity)
 
-			for i := 0; i < chunk; i++ {
-				_, err = fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v|%v|%v|%v\n", population[i].PitchDegree, population[i].YawDegree, population[i].FirstFuel, population[i].SecondFuel, population[i].FirstBurnRate, population[i].SecondBurnRate, population[i].BodyMass, population[i].EngineEfficiency, population[i].GravityLimit)
-				if err != nil {
-					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed sending specimen %d: %v\n", red, reset, i, err)
-					return
-				}
+			err = core.NRocketProtocol(tools, population, "A")
+			if err != nil {
+				fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed sending first population: %v\n", red, reset, err)
 			}
 
 			err = core.GlobalFlush(tools)
@@ -359,17 +373,29 @@ func main() {
 				green, reset, purple, chunk, reset)
 
 		case "COMMAND2":
-			countGenerations, lengthRocket, currentMedian, chunk, err := parseCharaceristics(tools.Reader)
+			generations, lengthRocket, currentMedian, chunk, maxBurnRate, gravity, distanceToTarget, err := parseCharaceristics(tools.Reader)
 			if err != nil {
 				fmt.Printf("\n💥 %s[PARSING ERROR]%s Failed to parse generation characteristics: %v\n", red, reset, err)
 				return
 			}
 
-			bestRockets, err := core.ParseNRocket(lengthRocket, tools.Reader)
+			maximumBurnRate = maxBurnRate
+			surfaceGravity = gravity
+			distance = distanceToTarget
+
+			bestRockets, err := core.ParseNRocket(lengthRocket, tools.Reader, "A")
 			if err != nil {
 				fmt.Printf("\n💥 %s[PARSING ERROR]%s Failed parsing best rockets from server: %v\n", red, reset, err)
 				return
 			}
+
+			material, err := core.SearchMaterialByLimit(bestRockets[0].GravityLimit)
+			if err != nil {
+				//write a comment
+				return
+			}
+
+			bodyMass = bestRockets[0].BodyMass / material.MassMultiplier
 
 			if chunk == 0 || bodyMass == 0 {
 				fmt.Printf("\n⚠️  %s[STATE ERROR]%s COMMAND2 received before data initialization. Skipping.\n", yellow, reset)
@@ -377,17 +403,15 @@ func main() {
 			}
 
 			fmt.Printf("\n🔄 %s[EVOLUTION]%s Processing %sGeneration #%d%s | Best Parent Miss: %s%.2f m%s\n",
-				cyan, reset, purple, countGenerations, reset, yellow, currentMedian, reset)
+				cyan, reset, purple, generations, reset, yellow, currentMedian, reset)
 
 			population := geneticCalculation(bestRockets, currentMedian, bodyMass, distance, maximumBurnRate, surfaceGravity, chunk)
 
-			for i := 0; i < chunk; i++ {
-				_, err = fmt.Fprintf(tools.Writer, "%v|%v|%v|%v|%v|%v|%v|%v|%v\n", population[i].PitchDegree, population[i].YawDegree, population[i].FirstFuel, population[i].SecondFuel, population[i].FirstBurnRate, population[i].SecondBurnRate, population[i].BodyMass, population[i].EngineEfficiency, population[i].GravityLimit)
-				if err != nil {
-					fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed sending generation specimen %d: %v\n", red, reset, i, err)
-					return
-				}
+			err = core.NRocketProtocol(tools, population, "A")
+			if err != nil {
+				fmt.Printf("❌ %s[TRANSMISSION ERROR]%s Failed sending %v generation: %v\n", red, reset, generations, err)
 			}
+
 			err = core.GlobalFlush(tools)
 			if err != nil {
 				fmt.Printf("⚠️  %s[IO WARNING]%s Failed to flush evolved population buffer: %v\n", yellow, reset, err)
@@ -395,7 +419,7 @@ func main() {
 			}
 
 			fmt.Printf("🧬 %s[SUCCESS]%s Generation %s%d%s evolved. New DNA payload sent back.\n",
-				green, reset, purple, countGenerations, reset)
+				green, reset, purple, generations, reset)
 
 		case "FINISHWORKING":
 			fmt.Printf("\n🛑 %s[SHUTDOWN]%s Received termination command from server. Exiting gracefully...\n", yellow, reset)
